@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>RedBlue Consistency - TPC-W E-Commerce</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; display: flex; height: 100vh; overflow: hidden; }
+        .left-panel { flex: 55; background: #fff; padding: 20px 30px; overflow-y: auto; border-right: 2px solid #e0e0e0; box-shadow: 2px 0 5px rgba(0,0,0,0.05); }
+        .right-panel { flex: 45; padding: 20px 30px; background: #f4f7f6; overflow-y: auto; display: flex; flex-direction: column; gap: 15px; }
+        h1, h2, h3 { color: #2c3e50; margin-top: 0; }
+        h1 { font-size: 1.5em; padding-bottom: 10px; border-bottom: 1px solid #eee; }
+        .description { background: #fdfdfd; padding: 15px; border-radius: 8px; border: 1px solid #ddd; margin-bottom: 20px; line-height: 1.5; font-size: 0.95em; }
+        .replica { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.08); position: relative;}
+        
+        .item-card { background: #fffbe6; border: 2px solid #f39c12; border-radius: 8px; padding: 15px; margin-bottom: 15px; text-align: center; }
+        .item-title { font-weight: bold; font-size: 1.2em; color: #d35400; margin-bottom: 10px;}
+        .stock-display { font-size: 1.8em; color: #27ae60; font-weight: bold; margin: 10px 0; }
+        .threshold-info { font-size: 0.9em; color: #7f8c8d; }
+
+        .cart-box { background: #fdfdfd; border: 1px solid #eee; border-radius: 8px; padding: 15px; margin-top: 15px; text-align: center; }
+        .cart-status { font-size: 1.1em; margin-bottom: 10px; font-weight: bold; color: #34495e;}
+        .cart-status span { color: #e67e22; font-size: 1.4em; margin: 0 5px; }
+        .input-group { display: flex; justify-content: center; gap: 8px; margin-bottom: 10px; }
+        .input-group input { padding: 8px; border: 1px solid #ccc; border-radius: 4px; width: 60px; font-weight: bold; text-align: center; }
+        
+        button { padding: 10px 15px; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; font-weight: bold; transition: opacity 0.2s; color: white; }
+        button:hover:not(:disabled) { opacity: 0.85; transform: translateY(-1px); }
+        button:disabled { background-color: #bdc3c7 !important; cursor: not-allowed; }
+        
+        .btn-blue { background-color: #3498db; }
+        .btn-reset { background-color: #95a5a6; }
+        .btn-reset:hover:not(:disabled) { background-color: #7f8c8d; }
+        .btn-checkout { background-color: #8e44ad; width: 100%; padding: 12px; font-size: 14px; margin-top: 5px;}
+        .btn-checkout:hover:not(:disabled) { background-color: #9b59b6; }
+        
+        .log-entry { margin-bottom: 12px; padding: 12px; border-left: 4px solid #ddd; background: #fdfdfd; font-family: 'Consolas', monospace; font-size: 0.9em; box-shadow: 0 1px 3px rgba(0,0,0,0.05); animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+        .log-blue { border-left-color: #3498db; }
+        .log-red { border-left-color: #e74c3c; background-color: #fff0f0; }
+        .log-generator { color: #7f8c8d; font-style: italic; margin: 4px 0; }
+        .log-shadow { font-weight: bold; font-size: 1.05em; margin-top: 4px; }
+        .blue-text { color: #3498db; }
+        .red-text { color: #e74c3c; }
+        
+        .syncing { display: inline-block; width: 8px; height: 8px; background-color: #e74c3c; border-radius: 50%; animation: blink 1s infinite; margin-left: 5px; vertical-align: middle; }
+        @keyframes blink { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
+        .lock-overlay { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,255,255,0.6); border-radius: 8px; z-index: 10; }
+        .status-area { height: 20px; color: #e74c3c; font-size: 12px; font-weight: bold; margin-bottom: 5px; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="left-panel">
+        <h1>RedBlue 一致性：TPC-W 电商全链路</h1>
+        <div class="description">
+            <p>基于 TPC-W 在线书店基准测试的 <code>doCart</code> 和 <code>doBuyConfirm</code> 事务构建。核心不变量：<strong>"全局库存永远 >= 0"</strong>。</p>
+            <ul>
+                <li><span class="blue-text">doCart (加购物车)</span>：仅修改本地私有的会话状态，完全正交，天然满足全局交换律，属于无锁蓝操作。</li>
+                <li><span style="color: #8e44ad; font-weight: bold;">doBuyConfirm (动态结算入口)</span>：单一入口，由 <strong>Generator（生成器）</strong> 根据购物车中选中的数量，推演未来库存变化，并动态生成影子操作：
+                    <ul>
+                        <li><span class="red-text">正常纯扣减 (Red)</span>：库存依然 >= 10。只触发纯扣减，可能会跌破 0（破坏不变量），所以生成 <code>doBuyConfirmDecre'</code>，需申请红锁强同步。</li>
+                        <li><span class="blue-text">触发补货 (Blue)</span>：扣减后 < 10 触发补货 +21 件。只要 <code>(补货 21 - 购买量) > 0</code>，意味着净变动是<strong>增加库存</strong>。绝对安全，生成 <code>doBuyConfirmIncre'</code>，蓝操作本地极速生效。</li>
+                        <li><span class="blue-text">大额超限拦截 (Blue No-Op)</span>：当购买量超过补货量，净变动< 0 时，补货也救不回库存。Generator 将在本地直接生成 <code>doBuyConfirmFail'</code> (无副作用的蓝操作)。</li>
+                    </ul>
+                </li>
+            </ul>
+        </div>
+        <div id="logArea"></div>
+    </div>
+    
+    <div class="right-panel">
+        <h2 style="text-align: center; margin-bottom: 5px;">分布式电商节点控制台</h2>
+        
+        <div class="replica" id="replica-eu">
+            <div class="lock-overlay"></div>
+            <div id="status-eu" class="status-area"></div>
+            <h3>🇪🇺 EU 数据中心</h3>
+            
+            <div class="item-card">
+                <div class="item-title">《并行与分布式处理》</div>
+                <div class="stock-display" id="stock-eu">库存: 15</div>
+                <div class="threshold-info">触发补货阈值: < 10 | 单次固定补货: +21</div>
+            </div>
+            
+            <div class="cart-box">
+                <div class="cart-status">🛒 购物车: <span id="cart-eu">0</span> 本</div>
+                <div class="input-group">
+                    <input type="number" id="qty-eu" value="1" min="1">
+                    <button class="btn-blue" onclick="handleDoCart('eu')">加购物车 (doCart)</button>
+                    <button class="btn-reset" onclick="handleResetCart('eu')">重置购物车</button>
+                </div>
+                <button class="btn-checkout" onclick="handleCheckout('eu')">💳 立即结算 (doBuyConfirm)</button>
+            </div>
+        </div>
+
+        <div class="replica" id="replica-us">
+            <div class="lock-overlay"></div>
+            <div id="status-us" class="status-area"></div>
+            <h3>🇺🇸 US 数据中心</h3>
+            
+            <div class="item-card">
+                <div class="item-title">《并行与分布式处理》</div>
+                <div class="stock-display" id="stock-us">库存: 15</div>
+                <div class="threshold-info">触发补货阈值: < 10 | 单次固定补货: +21</div>
+            </div>
+
+            <div class="cart-box">
+                <div class="cart-status">🛒 购物车: <span id="cart-us">0</span> 本</div>
+                <div class="input-group">
+                    <input type="number" id="qty-us" value="1" min="1">
+                    <button class="btn-blue" onclick="handleDoCart('us')">加购物车 (doCart)</button>
+                    <button class="btn-reset" onclick="handleResetCart('us')">重置购物车</button>
+                </div>
+                <button class="btn-checkout" onclick="handleCheckout('us')">💳 立即结算 (doBuyConfirm)</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 初始化状态
+        let state = {
+            eu: { stock: 15, cart: 0 },
+            us: { stock: 15, cart: 0 }
+        };
+        
+        const THRESHOLD = 10;
+        const RESTOCK_AMOUNT = 21;
+        const NETWORK_DELAY = 1500;
+        const RED_DELAY = 2000;
+        
+        let isSystemLocked = false;
+        let pendingBlueSyncs = [];
+
+        function updateUI() {
+            ['eu', 'us'].forEach(site => {
+                document.getElementById(`stock-${site}`).innerText = `库存: ${state[site].stock}`;
+                document.getElementById(`cart-${site}`).innerText = state[site].cart;
+            });
+        }
+
+        updateUI();
+
+        function addLog(siteName, originalOp, generatorMsg, shadowOp, color) {
+            const logArea = document.getElementById('logArea');
+            const entry = document.createElement('div');
+            entry.className = 'log-entry ' + (color === 'blue' ? 'log-blue' : 'log-red');
+            entry.innerHTML = `
+                <div><strong>[${siteName}] 原始事务:</strong> ${originalOp}</div>
+                <div class="log-generator">-> Generator 计算: ${generatorMsg}</div>
+                <div class="log-shadow ${color}-text">-> 影子操作 (Shadow): <strong>${shadowOp} (${color.toUpperCase()})</strong></div>
+            `;
+            logArea.prepend(entry);
+        }
+
+        function setGlobalLock(locked) {
+            isSystemLocked = locked;
+            const overlays = document.querySelectorAll('.lock-overlay');
+            const statusDivs = document.querySelectorAll('.status-area');
+            const interactables = document.querySelectorAll('button, input');
+            
+            if (locked) {
+                overlays.forEach(overlay => overlay.style.display = 'block');
+                statusDivs.forEach(div => div.innerHTML = `🔒 TPC-W 红锁协调扣减中 <span class="syncing"></span>`);
+                interactables.forEach(el => el.disabled = true);
+            } else {
+                overlays.forEach(overlay => overlay.style.display = 'none');
+                statusDivs.forEach(div => div.innerHTML = '');
+                interactables.forEach(el => el.disabled = false);
+            }
+        }
+
+        function enqueueBlueSync(syncTask) {
+            const timerId = setTimeout(() => {
+                syncTask();
+                pendingBlueSyncs = pendingBlueSyncs.filter(t => t.id !== timerId);
+            }, NETWORK_DELAY);
+            pendingBlueSyncs.push({ id: timerId, task: syncTask });
+        }
+
+        function flushPendingBlueSyncs() {
+            if (pendingBlueSyncs.length > 0) {
+                addLog('System', 'Sync Barrier', '检测到需要一致快照，先应用网络在途蓝操作，减少演示中的时序歧义。', 'FLUSH_BLUES()', 'blue');
+                pendingBlueSyncs.forEach(sync => {
+                    clearTimeout(sync.id);
+                    sync.task();
+                });
+                pendingBlueSyncs = [];
+            }
+        }
+
+        // ==================
+        // 蓝操作：TPC-W doCart (加入购物车)
+        // ==================
+        function handleDoCart(site) {
+            if (isSystemLocked) return;
+            const inputEl = document.getElementById(`qty-${site}`);
+            const qty = parseInt(inputEl.value) || 0;
+            if (qty <= 0) return;
+
+            const siteLabel = site === 'eu' ? 'EU 节点' : 'US 节点';
+            addLog(siteLabel, `doCart(qty=${qty})`, `加入购物车仅修改本地私有状态，不触及全局库存不变量，天然满足交换律。`, `doCart'(${qty})`, 'blue');
+            
+            // 本地极速生效
+            state[site].cart += qty;
+            updateUI();
+        }
+
+        // 蓝操作：重置购物车（本地会话状态，无全局副作用）
+        function handleResetCart(site) {
+            if (isSystemLocked) return;
+            if (state[site].cart === 0) return;
+
+            const siteLabel = site === 'eu' ? 'EU 节点' : 'US 节点';
+            const clearedQty = state[site].cart;
+            addLog(siteLabel, `resetCart()`, `清空本地会话购物车，不触及库存与全局不变量。`, `resetCart'(-${clearedQty})`, 'blue');
+
+            state[site].cart = 0;
+            updateUI();
+        }
+
+        // ==================
+        // 动态裁决操作：TPC-W doBuyConfirm (结算购物车)
+        // ==================
+        function handleCheckout(site) {
+            if (isSystemLocked) return;
+            const qty = state[site].cart;
+            
+            if (qty === 0) {
+                alert("购物车为空，请先添加商品！");
+                return;
+            }
+
+            const siteLabel = site === 'eu' ? 'EU 节点' : 'US 节点';
+            const otherSite = site === 'eu' ? 'us' : 'eu';
+            const original = `doBuyConfirm(qty=${qty})`;
+            
+            // 先合并在途蓝操作，尽量让 Generator 在一致快照上做路径判定
+            flushPendingBlueSyncs();
+
+            // Generator Phase: 在本地 Scratchpad 预计算未来库存状态
+            const projectedStock = state[site].stock - qty;
+
+            if (projectedStock >= THRESHOLD) {
+                // 路径 1：未触发补货，纯扣减（Red 操作）
+                // 按照论文：Red 操作在全局序列化后必然提交，不做中途 abort
+                const shadow = `doBuyConfirmDecre'(qty=${qty})`;
+
+                setGlobalLock(true);
+
+                addLog(siteLabel, original, `预计库存 ${projectedStock} >= ${THRESHOLD}，未触发补货。纯扣减有可能导致库存并发跌破 0，判定生成强一致性红操作。Red operation will be globally serialized and committed.`, shadow, 'red');
+
+                setTimeout(() => {
+                    ['eu', 'us'].forEach(s => { state[s].stock -= qty; });
+                    state[site].cart = 0;
+                    addLog('System', 'globalCommit()', `Red serialization committed decrement by ${qty}.`, `commit'()`, 'red');
+                    updateUI();
+                    setGlobalLock(false);
+                }, RED_DELAY);
+
+            } else {
+                // 路径 2：触发补货机制
+                const netChange = RESTOCK_AMOUNT - qty;
+                
+                if (netChange > 0) {
+                    // 净变动为正，系统库存是在增加的
+                    const shadow = `doBuyConfirmIncre'(net_change=+${netChange})`;
+                    addLog(siteLabel, original, `预计库存 ${projectedStock} < ${THRESHOLD}，触发自动补货 +21 件。整体净变动为 +${netChange}，整体增加库存，绝对安全！`, shadow, 'blue');
+                    
+                    // 蓝操作：本地极速执行
+                    state[site].stock += netChange;
+                    state[site].cart = 0; 
+                    updateUI();
+                    
+                    // 异步合并且传播净增量
+                    enqueueBlueSync(() => {
+                        state[otherSite].stock += netChange;
+                        updateUI();
+                    });
+                } else {
+                    // 路径 3（究极漏洞修复）：购买量超过单次补货能力！
+                    const shadow = `doBuyConfirmFail'()`;
+                    addLog(siteLabel, original, `超额购买！需要扣除 ${qty} 件，而单次补货仅 21 件。补货后净变动为 ${netChange} <= 0，依然可能跌破 0 导致发散。为保护不变量，Generator 直接在本地取消交易！`, shadow, 'blue');
+                    
+                    // 本地取消，生成无副作用的蓝操作 (Blue No-Op)。
+                    // 购物车状态保留，不执行扣减逻辑。
+                }
+            }
+        }
+    </script>
+</body>
+</html>

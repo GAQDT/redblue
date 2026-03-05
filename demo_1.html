@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>RedBlue Consistency - Bank Example</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; display: flex; height: 100vh; overflow: hidden; }
+        .left-panel { flex: 6; background: #fff; padding: 20px 40px; overflow-y: auto; border-right: 2px solid #e0e0e0; box-shadow: 2px 0 5px rgba(0,0,0,0.05); }
+        .right-panel { flex: 4; padding: 20px 40px; background: #f4f7f6; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; }
+        h1, h2 { color: #2c3e50; }
+        h1 { font-size: 1.8em; margin-top: 0; padding-bottom: 10px; border-bottom: 1px solid #eee; }
+        .description { background: #fdfdfd; padding: 15px; border-radius: 8px; border: 1px solid #ddd; margin-bottom: 20px; line-height: 1.5; font-size: 0.95em; }
+        .replica { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); text-align: center; position: relative; }
+        .balance { font-size: 2.5em; font-weight: bold; margin: 15px 0; color: #27ae60; }
+        button { padding: 12px 18px; margin: 5px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: bold; transition: opacity 0.2s; color: white; }
+        button:hover:not(:disabled) { opacity: 0.85; transform: translateY(-1px); }
+        button:disabled { background-color: #bdc3c7 !important; cursor: not-allowed; }
+        .btn-deposit { background-color: #3498db; }
+        .btn-interest { background-color: #2980b9; }
+        .btn-withdraw { background-color: #e74c3c; }
+        .log-entry { margin-bottom: 12px; padding: 12px; border-left: 4px solid #ddd; background: #fdfdfd; font-family: 'Consolas', monospace; font-size: 0.9em; box-shadow: 0 1px 3px rgba(0,0,0,0.05); animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+        .log-blue { border-left-color: #3498db; }
+        .log-red { border-left-color: #e74c3c; background-color: #fff0f0; }
+        .log-generator { color: #7f8c8d; font-style: italic; margin: 4px 0; }
+        .log-shadow { font-weight: bold; font-size: 1.05em; margin-top: 4px; }
+        .blue-text { color: #3498db; }
+        .red-text { color: #e74c3c; }
+        .syncing { display: inline-block; width: 8px; height: 8px; background-color: #e74c3c; border-radius: 50%; animation: blink 1s infinite; margin-left: 5px; vertical-align: middle; }
+        @keyframes blink { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
+        .status-area { height: 24px; color: #e74c3c; font-size: 13px; font-weight: bold; margin-bottom: 10px; }
+        .lock-overlay { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,255,255,0.6); border-radius: 8px; z-index: 10; }
+    </style>
+</head>
+<body>
+    <div class="left-panel">
+        <h1>RedBlue 一致性流转日志</h1>
+        <div class="description">
+            <p><strong>场景描述：</strong>Alice 在欧盟，Bob 在美国，双方共享一个初始余额为 $100 的异地多活银行账户。</p>
+            <ul>
+                <li><span class="blue-text">蓝操作 (Blue Ops)</span>：如存款、计算利息。它们被转化为增量的影子操作（deposit'、accrueinterest'），都是可交换的加法，不会破坏"余额 >= 0"的不变量，因此在本地立即执行（低延迟），并在后台最终一致地同步到其他节点。</li>
+                <li><span class="red-text">红操作 (Red Ops)</span>：如取款（成功时）。withdrawAck' 是纯扣减，可能导致余额跌破 0，系统会申请全局锁进入强一致性协调。此时系统会建立屏障，等待全网所有在途的蓝操作同步完毕，再基于绝对一致的全局状态执行。</li>
+            </ul>
+        </div>
+        <div id="logArea"></div>
+    </div>
+    <div class="right-panel">
+        <h2 style="margin-top: 0; text-align: center;">分布式节点控制台</h2>
+        
+        <div class="replica" id="replica-eu">
+            <div class="lock-overlay" id="lock-eu"></div>
+            <h2>🇪🇺 Alice (EU 站点)</h2>
+            <div class="balance" id="balance-eu">$100</div>
+            <div id="status-eu" class="status-area"></div>
+            <button class="btn-deposit" onclick="handleAction('eu', 'deposit', 20)">存款 $20 (Blue)</button>
+            <button class="btn-withdraw" onclick="handleAction('eu', 'withdraw', 70)">取款 $70 (Red)</button>
+        </div>
+
+        <div class="replica" id="replica-us">
+            <div class="lock-overlay" id="lock-us"></div>
+            <h2>🇺🇸 Bob (US 站点)</h2>
+            <div class="balance" id="balance-us">$100</div>
+            <div id="status-us" class="status-area"></div>
+            <button class="btn-interest" onclick="handleAction('us', 'interest', 5)">产生利息 5% (Blue)</button>
+            <button class="btn-withdraw" onclick="handleAction('us', 'withdraw', 60)">取款 $60 (Red)</button>
+        </div>
+    </div>
+
+    <script>
+        let state = { eu: 100, us: 100 };
+        const NETWORK_DELAY = 1500;
+        const RED_COORDINATION_DELAY = 2000;
+        let isSystemLocked = false;
+        let pendingBlueSyncs = [];
+
+        function updateUI() {
+            document.getElementById('balance-eu').innerText = '$' + state.eu;
+            document.getElementById('balance-us').innerText = '$' + state.us;
+        }
+
+        function addLog(site, originalOp, generatorMsg, shadowOp, color) {
+            const logArea = document.getElementById('logArea');
+            const entry = document.createElement('div');
+            entry.className = 'log-entry ' + (color === 'blue' ? 'log-blue' : 'log-red');
+            const siteName = site === 'eu' ? '🇪🇺 Alice (EU)' : '🇺🇸 Bob (US)';
+            entry.innerHTML = `
+                <div><strong>[${siteName}] 原始请求:</strong> ${originalOp}</div>
+                <div class="log-generator">-> 生成器运行: ${generatorMsg}</div>
+                <div class="log-shadow ${color}-text">-> 产生影子操作: <strong>${shadowOp} (${color.toUpperCase()})</strong></div>
+            `;
+            logArea.prepend(entry);
+        }
+
+        function setGlobalLock(locked) {
+            isSystemLocked = locked;
+            const statusDivs = document.querySelectorAll('.status-area');
+            const overlays = document.querySelectorAll('.lock-overlay');
+            const buttons = document.querySelectorAll('button');
+
+            if (locked) {
+                statusDivs.forEach(div => div.innerHTML = `🔒 全局强一致性协调中 <span class="syncing"></span>`);
+                overlays.forEach(overlay => overlay.style.display = 'block');
+                buttons.forEach(btn => btn.disabled = true);
+            } else {
+                statusDivs.forEach(div => div.innerHTML = '');
+                overlays.forEach(overlay => overlay.style.display = 'none');
+                buttons.forEach(btn => btn.disabled = false);
+            }
+        }
+
+        function enqueueBlueSync(syncTask) {
+            const timerId = setTimeout(() => {
+                syncTask();
+                pendingBlueSyncs = pendingBlueSyncs.filter(t => t.id !== timerId);
+            }, NETWORK_DELAY);
+            pendingBlueSyncs.push({ id: timerId, task: syncTask });
+        }
+
+        function flushPendingBlueSyncs() {
+            if (pendingBlueSyncs.length > 0) {
+                addLog('System', 'Sync Barrier', '进入红锁一致性屏障，强制完成所有处于网络延迟中的蓝操作状态同步。', 'FLUSH_BLUES()', 'blue');
+                pendingBlueSyncs.forEach(sync => {
+                    clearTimeout(sync.id);
+                    sync.task();
+                });
+                pendingBlueSyncs = [];
+            }
+        }
+
+        function handleAction(site, actionType, amount) {
+            if (isSystemLocked) return;
+            const otherSite = site === 'eu' ? 'us' : 'eu';
+
+            if (actionType === 'deposit' || actionType === 'interest') {
+                const isDeposit = actionType === 'deposit';
+                let original, shadow, delta;
+
+                if (isDeposit) {
+                    original = `deposit(${amount})`;
+                    delta = amount;
+                    shadow = `deposit'(${delta})`;
+                    addLog(site, original, "无副作用验证，属于增量操作", shadow, 'blue');
+                } else {
+                    original = `accrueinterest(${amount}%)`;
+                    delta = Math.round(state[site] * amount / 100 * 100) / 100;
+                    shadow = `accrueinterest'(${delta})`;
+                    addLog(site, original, `Generator computes delta=balance*rate=${state[site]}*${amount}%=${delta}. Shadow is +delta (blue, commutative).`, shadow, 'blue');
+                }
+
+                state[site] += delta;
+                updateUI();
+
+                enqueueBlueSync(() => {
+                    state[otherSite] += delta;
+                    updateUI();
+                });
+
+            } else if (actionType === 'withdraw') {
+                flushPendingBlueSyncs();
+
+                const original = `withdraw(${amount})`;
+
+                if (state[site] >= amount) {
+                    const shadow = `withdrawAck'(${amount})`;
+                    addLog(site, original, `全局状态验证：余额充足 (${state[site]} >= ${amount})，准备扣款`, shadow, 'red');
+
+                    setGlobalLock(true);
+
+                    setTimeout(() => {
+                        state.eu -= amount;
+                        state.us -= amount;
+                        updateUI();
+                        setGlobalLock(false);
+                    }, RED_COORDINATION_DELAY);
+
+                } else {
+                    const shadow = `withdrawFail'()`;
+                    addLog(site, original, `全局状态验证：余额不足 (${state[site]} < ${amount})，拒绝交易`, shadow, 'blue');
+                }
+            }
+        }
+    </script>
+</body>
+</html>
