@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>RedBlue Consistency - RUBiS 在线拍卖</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; display: flex; height: 100vh; overflow: hidden; }
+        .left-panel  { flex: 55; background: #fff; padding: 20px 30px; overflow-y: auto; border-right: 2px solid #e0e0e0; box-shadow: 2px 0 5px rgba(0,0,0,0.05); }
+        .right-panel { flex: 45; padding: 16px 24px; background: #f4f7f6; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+        h1, h2, h3 { color: #2c3e50; margin-top: 0; }
+        h1 { font-size: 1.5em; padding-bottom: 10px; border-bottom: 1px solid #eee; }
+        .description { background: #fdfdfd; padding: 14px; border-radius: 8px; border: 1px solid #ddd; margin-bottom: 18px; line-height: 1.55; font-size: 0.92em; }
+
+        /* Replica cards */
+        .replica { background: #fff; padding: 16px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.08); position: relative; }
+        .lock-overlay { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,255,255,0.65); border-radius: 8px; z-index: 10; }
+        .status-area { height: 20px; color: #e74c3c; font-size: 12px; font-weight: bold; margin-bottom: 6px; text-align: center; }
+
+        /* Auction item stats */
+        .item-card { background: #fafafa; border: 2px solid #e67e22; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; }
+        .item-title { font-weight: bold; font-size: 1.05em; color: #d35400; margin-bottom: 8px; }
+        .stats-row { display: flex; gap: 10px; flex-wrap: wrap; }
+        .stat-box { flex: 1; min-width: 70px; background: white; border: 1px solid #eee; border-radius: 6px; padding: 6px 8px; text-align: center; }
+        .stat-val { font-size: 1.4em; font-weight: bold; color: #27ae60; }
+        .stat-val.red  { color: #e74c3c; }
+        .stat-val.blue { color: #3498db; }
+        .stat-lbl { font-size: 10px; color: #7f8c8d; }
+
+        /* User list */
+        .user-list { display: flex; flex-wrap: wrap; gap: 5px; min-height: 22px; margin-top: 6px; }
+        .user-tag { background: #eaf4fb; border: 1px solid #aed6f1; border-radius: 10px; padding: 2px 8px; font-size: 11px; color: #2471a3; }
+        .user-tag.new { background: #d5f5e3; border-color: #a9dfbf; color: #1e8449; }
+
+        /* Action rows */
+        .action-section { margin-top: 10px; }
+        .action-row { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; }
+        .action-row label { font-size: 12px; color: #555; min-width: 60px; }
+        .action-row input[type=text], .action-row input[type=number] {
+            flex: 1; padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px;
+            font-size: 13px; font-family: inherit;
+        }
+        button { padding: 7px 12px; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: bold; transition: opacity 0.2s, transform 0.1s; color: white; white-space: nowrap; }
+        button:hover:not(:disabled) { opacity: 0.85; transform: translateY(-1px); }
+        button:disabled { background-color: #bdc3c7 !important; cursor: not-allowed; opacity: 0.65; }
+        .btn-blue   { background-color: #3498db; }
+        .btn-red    { background-color: #e74c3c; }
+        .btn-smart  { background-color: #8e44ad; }
+
+        /* Log */
+        .log-entry { margin-bottom: 12px; padding: 12px; border-left: 4px solid #ddd; background: #fdfdfd; font-family: 'Consolas', monospace; font-size: 0.88em; box-shadow: 0 1px 3px rgba(0,0,0,0.05); animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+        .log-blue { border-left-color: #3498db; }
+        .log-red  { border-left-color: #e74c3c; background-color: #fff0f0; }
+        .log-generator { color: #7f8c8d; font-style: italic; margin: 4px 0; }
+        .log-shadow    { font-weight: bold; font-size: 1.05em; margin-top: 4px; }
+        .blue-text { color: #3498db; }
+        .red-text  { color: #e74c3c; }
+        .syncing { display: inline-block; width: 8px; height: 8px; background-color: #e74c3c; border-radius: 50%; animation: blink 1s infinite; margin-left: 5px; vertical-align: middle; }
+        @keyframes blink { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
+
+        .divider { border: none; border-top: 1px solid #eee; margin: 8px 0; }
+    </style>
+</head>
+<body>
+
+<div class="left-panel">
+    <h1>RedBlue 一致性：RUBiS 在线拍卖平台</h1>
+    <div class="description">
+        <p>基于 OSDI'12 论文 §7.2 的 <strong>RUBiS</strong> 拍卖网站基准测试。场景：EU 与 US 两个数据中心，共享同一批拍卖商品的全局状态。</p>
+        <p><b>核心不变量（必须全局保持）：</b></p>
+        <ol style="margin:4px 0 8px 0; padding-left:18px;">
+            <li>全局商品 ID 唯一 → 用 <code>&lt;site, seqNum&gt;</code> 二元组生成，天然唯一，不需要协调 → <span class="blue-text">蓝</span></li>
+            <li>用户昵称全局唯一 → 注册时需检查是否冲突，并发注册同名用户会违反此约束 → <span class="red-text">红</span></li>
+            <li>商品库存永不低于 0 → 立即购买时扣减库存，并发操作可能同时通过检查 → <span class="red-text">红</span></li>
+        </ol>
+        <p><b>影子操作分类：</b></p>
+        <ul style="margin:4px 0; padding-left:18px;">
+            <li><span class="blue-text"><b>storeBid'(bidId, amount)</b></span>：出价仅追加记录，bidId = &lt;site, seq&gt; 全局唯一，各出价相互可交换 → <b>蓝操作</b>，本地立即生效，异步广播。</li>
+            <li><span class="blue-text"><b>storeComment'(commentId, text)</b></span>：评论追加，commentId = &lt;site, seq&gt; 全局唯一，可交换 → <b>蓝操作</b>。</li>
+            <li><span class="red-text"><b>registerUser'(nickname)</b></span>：两个站点并发注册同一昵称会产生冲突（均通过本地检查），必须全局协调 → <b>红操作</b>。若昵称已存在则生成 registerUserFail'()（蓝，no-op）。</li>
+            <li><span class="red-text"><b>storeBuyNow'(itemId, qty)</b></span>：扣减库存，两站点并发购买可能同时通过"库存≥qty"检查，导致库存为负 → <b>红操作</b>。库存不足时生成 storeBuyNowFail'()（蓝，no-op）。</li>
+        </ul>
+    </div>
+    <div id="logArea"></div>
+</div>
+
+<div class="right-panel">
+    <h2 style="text-align:center; margin-bottom:0; font-size:1.05em;">分布式拍卖节点控制台</h2>
+
+    <!-- EU Site -->
+    <div class="replica" id="replica-eu">
+        <div class="lock-overlay" id="lock-eu"></div>
+        <div id="status-eu" class="status-area"></div>
+        <h3 style="font-size:1em; margin-bottom:8px;">🇪🇺 EU 数据中心</h3>
+
+        <div class="item-card">
+            <div class="item-title">🏺 《OSDI'12 RedBlue论文》孤本手稿 拍卖中</div>
+            <div class="stats-row">
+                <div class="stat-box">
+                    <div class="stat-val red" id="stock-eu">5</div>
+                    <div class="stat-lbl">库存</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val blue" id="topbid-eu">$0</div>
+                    <div class="stat-lbl">最高出价</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val" id="bidcnt-eu">0</div>
+                    <div class="stat-lbl">出价数</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val" id="cmtcnt-eu">0</div>
+                    <div class="stat-lbl">评论数</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val" id="usercnt-eu">0</div>
+                    <div class="stat-lbl">注册用户</div>
+                </div>
+            </div>
+            <div class="user-list" id="users-eu"></div>
+        </div>
+
+        <div class="action-section">
+            <div class="action-row">
+                <label>注册昵称</label>
+                <input type="text" id="nick-eu" placeholder="输入昵称..." maxlength="12">
+                <button class="btn-red" onclick="handleRegister('eu')">注册 (Red)</button>
+            </div>
+            <div class="action-row">
+                <label>出价金额</label>
+                <input type="number" id="bid-eu" value="10" min="1" style="width:60px;">
+                <button class="btn-blue" onclick="handleBid('eu')">出价 storeBid (Blue)</button>
+            </div>
+            <div class="action-row">
+                <button class="btn-smart" style="width:100%" onclick="handleBuyNow('eu')">
+                    🛒 立即购买 storeBuyNow (Red/Blue 取决于库存)
+                </button>
+            </div>
+            <div class="action-row">
+                <label>发表评论</label>
+                <input type="text" id="cmt-eu" placeholder="输入评论..." maxlength="20">
+                <button class="btn-blue" onclick="handleComment('eu')">评论 (Blue)</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- US Site -->
+    <div class="replica" id="replica-us">
+        <div class="lock-overlay" id="lock-us"></div>
+        <div id="status-us" class="status-area"></div>
+        <h3 style="font-size:1em; margin-bottom:8px;">🇺🇸 US 数据中心</h3>
+
+        <div class="item-card">
+            <div class="item-title">🏺 《OSDI'12 RedBlue论文》孤本手稿 拍卖中</div>
+            <div class="stats-row">
+                <div class="stat-box">
+                    <div class="stat-val red" id="stock-us">5</div>
+                    <div class="stat-lbl">库存</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val blue" id="topbid-us">$0</div>
+                    <div class="stat-lbl">最高出价</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val" id="bidcnt-us">0</div>
+                    <div class="stat-lbl">出价数</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val" id="cmtcnt-us">0</div>
+                    <div class="stat-lbl">评论数</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val" id="usercnt-us">0</div>
+                    <div class="stat-lbl">注册用户</div>
+                </div>
+            </div>
+            <div class="user-list" id="users-us"></div>
+        </div>
+
+        <div class="action-section">
+            <div class="action-row">
+                <label>注册昵称</label>
+                <input type="text" id="nick-us" placeholder="输入昵称..." maxlength="12">
+                <button class="btn-red" onclick="handleRegister('us')">注册 (Red)</button>
+            </div>
+            <div class="action-row">
+                <label>出价金额</label>
+                <input type="number" id="bid-us" value="10" min="1" style="width:60px;">
+                <button class="btn-blue" onclick="handleBid('us')">出价 storeBid (Blue)</button>
+            </div>
+            <div class="action-row">
+                <button class="btn-smart" style="width:100%" onclick="handleBuyNow('us')">
+                    🛒 立即购买 storeBuyNow (Red/Blue 取决于库存)
+                </button>
+            </div>
+            <div class="action-row">
+                <label>发表评论</label>
+                <input type="text" id="cmt-us" placeholder="输入评论..." maxlength="20">
+                <button class="btn-blue" onclick="handleComment('us')">评论 (Blue)</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ── State ──────────────────────────────────────────────────────────────────
+    // globalUsers: always consistent (registerUser is RED, so both sites always agree)
+    let globalUsers = [];
+
+    // Per-site state. stock is always consistent (storeBuyNow is RED).
+    // bids and comments are eventually consistent (BLUE, async propagation).
+    let state = {
+        eu: { stock: 5, bids: [], comments: [] },
+        us: { stock: 5, bids: [], comments: [] }
+    };
+
+    // Per-site sequence counters for globally unique pair IDs: <site, seq>
+    // This is the "global ID generation strategy" from paper §7.1/§7.2 that
+    // makes storeItem/storeBid/storeComment ID assignment trivially BLUE.
+    let seqNum = { eu: 0, us: 0 };
+
+    const NETWORK_DELAY = 1500;
+    const RED_DELAY     = 2000;
+    let isSystemLocked  = false;
+    let pendingBlueSyncs = [];
+
+    // ── UI Update ──────────────────────────────────────────────────────────────
+    function updateUI() {
+        ['eu', 'us'].forEach(site => {
+            const s = state[site];
+            document.getElementById(`stock-${site}`).innerText  = s.stock;
+            document.getElementById(`bidcnt-${site}`).innerText = s.bids.length;
+            document.getElementById(`cmtcnt-${site}`).innerText = s.comments.length;
+            document.getElementById(`usercnt-${site}`).innerText = globalUsers.length;
+
+            const topBid = s.bids.reduce((max, b) => Math.max(max, b.amount), 0);
+            document.getElementById(`topbid-${site}`).innerText = '$' + topBid;
+
+            // Render user tags
+            const ul = document.getElementById(`users-${site}`);
+            ul.innerHTML = '';
+            globalUsers.forEach(u => {
+                const tag = document.createElement('span');
+                tag.className = 'user-tag';
+                tag.innerText  = u;
+                ul.appendChild(tag);
+            });
+        });
+    }
+
+    updateUI();
+
+    // ── Logging ────────────────────────────────────────────────────────────────
+    function addLog(siteName, originalOp, generatorMsg, shadowOp, color) {
+        const logArea = document.getElementById('logArea');
+        const entry   = document.createElement('div');
+        entry.className = 'log-entry ' + (color === 'blue' ? 'log-blue' : 'log-red');
+        const colorLabel = color === 'blue' ? 'BLUE' : 'RED';
+        entry.innerHTML = `
+            <div><strong>[${siteName}] 原始事务:</strong> ${originalOp}</div>
+            <div class="log-generator">-> Generator 计算: ${generatorMsg}</div>
+            <div class="log-shadow ${color}-text">-> 影子操作 (Shadow): <strong>${shadowOp} (${colorLabel})</strong></div>
+        `;
+        logArea.prepend(entry);
+    }
+
+    // ── Global Lock (for RED operations) ──────────────────────────────────────
+    function setGlobalLock(locked) {
+        isSystemLocked = locked;
+        document.querySelectorAll('.lock-overlay').forEach(el =>
+            el.style.display = locked ? 'block' : 'none');
+        document.querySelectorAll('.status-area').forEach(div =>
+            div.innerHTML = locked
+                ? `🔒 全局强一致性协调中 <span class="syncing"></span>`
+                : '');
+        document.querySelectorAll('button, input').forEach(el =>
+            el.disabled = locked);
+    }
+
+    // ── Blue Op Async Propagation ──────────────────────────────────────────────
+    function enqueueBlueSync(syncTask) {
+        const timerId = setTimeout(() => {
+            syncTask();
+            updateUI();
+            pendingBlueSyncs = pendingBlueSyncs.filter(t => t.id !== timerId);
+        }, NETWORK_DELAY);
+        pendingBlueSyncs.push({ id: timerId, task: syncTask });
+    }
+
+    function flushPendingBlueSyncs() {
+        if (pendingBlueSyncs.length === 0) return;
+        addLog('System', 'Sync Barrier',
+            '红色操作前建立一致性屏障，强制同步所有在途蓝操作，确保生成器在全局一致状态上运行。',
+            'FLUSH_BLUES()', 'blue');
+        pendingBlueSyncs.forEach(sync => { clearTimeout(sync.id); sync.task(); });
+        pendingBlueSyncs = [];
+        updateUI();
+    }
+
+    // ── Helper: generate globally unique pair ID ───────────────────────────────
+    // Paper §7.1: ID = <appproxy_id, seqnumber> — site acts as appproxy_id.
+    // This guarantees global uniqueness without coordination → IDs are BLUE.
+    function genId(site) {
+        seqNum[site]++;
+        return `${site.toUpperCase()}-${seqNum[site]}`;
+    }
+
+    // ── RED op helper ──────────────────────────────────────────────────────────
+    function executeRed(site, originalOp, generatorMsg, shadowOp, applyFn) {
+        flushPendingBlueSyncs();
+        addLog(site === 'eu' ? '🇪🇺 EU 节点' : '🇺🇸 US 节点',
+               originalOp, generatorMsg, shadowOp, 'red');
+        setGlobalLock(true);
+        setTimeout(() => {
+            applyFn();
+            updateUI();
+            setGlobalLock(false);
+        }, RED_DELAY);
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 1. registerUser — 昵称唯一性不变量 → RED
+    // ══════════════════════════════════════════════════════════════════════════
+    function handleRegister(site) {
+        if (isSystemLocked) return;
+        const siteLabel = site === 'eu' ? '🇪🇺 EU 节点' : '🇺🇸 US 节点';
+        const nick = document.getElementById(`nick-${site}`).value.trim();
+        if (!nick) { alert('请输入昵称'); return; }
+
+        const original = `registerUser(nickname="${nick}")`;
+
+        // Generator: flush blues first so we read the globally consistent user list
+        flushPendingBlueSyncs();
+
+        if (globalUsers.includes(nick)) {
+            // Nickname already taken — generate BLUE no-op
+            addLog(siteLabel, original,
+                `Generator 检查全局用户表：昵称 "${nick}" 已存在，注册被拒绝。生成无副作用蓝操作。`,
+                `registerUserFail'()`, 'blue');
+        } else {
+            // Nickname is free — but concurrent registration at another site might
+            // also pass this check. Must use RED to serialize globally.
+            executeRed(site, original,
+                `Generator 检查全局用户表：昵称 "${nick}" 尚未被注册。` +
+                `若不协调，两站点可能并发注册同一昵称（各自通过本地检查），违反唯一性约束，` +
+                `因此生成红色影子操作，全局串行提交。`,
+                `registerUser'(nickname="${nick}")`,
+                () => {
+                    globalUsers.push(nick);
+                    document.getElementById(`nick-${site}`).value = '';
+                }
+            );
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 2. storeBid — 出价，ID = <site, seq>，无协调需求 → BLUE
+    // ══════════════════════════════════════════════════════════════════════════
+    function handleBid(site) {
+        if (isSystemLocked) return;
+        const siteLabel = site === 'eu' ? '🇪🇺 EU 节点' : '🇺🇸 US 节点';
+        const otherSite = site === 'eu' ? 'us' : 'eu';
+        const amount    = parseInt(document.getElementById(`bid-${site}`).value) || 0;
+        if (amount <= 0) { alert('请输入有效出价'); return; }
+
+        // Generator: create a globally unique bid ID using pair <site, seq>.
+        // Different sites produce disjoint ID spaces → no coordination needed.
+        const bidId = genId(site);
+        const shadow = `storeBid'(bidId=${bidId}, amount=$${amount})`;
+
+        addLog(siteLabel, `storeBid(amount=$${amount})`,
+            `Generator 分配 bidId=${bidId}（二元组 ID = <${site.toUpperCase()}, ${seqNum[site]}>，全局唯一，不需要协调）。` +
+            `出价记录只追加，各出价相互可交换 → 蓝操作，本地立即生效。`,
+            shadow, 'blue');
+
+        // Apply locally, then async propagate to the other site
+        state[site].bids.push({ id: bidId, amount });
+        updateUI();
+
+        enqueueBlueSync(() => {
+            state[otherSite].bids.push({ id: bidId, amount });
+        });
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 3. storeBuyNow — 库存不能低于 0 → RED (成功) 或 BLUE no-op (库存不足)
+    // ══════════════════════════════════════════════════════════════════════════
+    function handleBuyNow(site) {
+        if (isSystemLocked) return;
+        const siteLabel = site === 'eu' ? '🇪🇺 EU 节点' : '🇺🇸 US 节点';
+        const qty = 1; // buy 1 unit
+
+        const original = `storeBuyNow(itemId="manuscript", qty=${qty})`;
+
+        // Generator: flush blues to get consistent global stock view
+        flushPendingBlueSyncs();
+
+        if (state[site].stock >= qty) {
+            // Stock is sufficient — but concurrent BuyNow at both sites might
+            // both pass this check and together drive stock below 0.
+            // Must use RED to serialize globally.
+            executeRed(site, original,
+                `Generator 读取全局一致库存: stock=${state[site].stock} >= ${qty}，` +
+                `并发购买可能导致双方各自通过检查后库存为负，违反"库存≥0"不变量，` +
+                `必须申请全局红锁串行提交。`,
+                `storeBuyNow'(itemId="manuscript", qty=${qty})`,
+                () => {
+                    state.eu.stock -= qty;
+                    state.us.stock -= qty;
+                }
+            );
+        } else {
+            // Stock = 0, cannot buy — generate BLUE no-op
+            addLog(siteLabel, original,
+                `Generator 读取全局一致库存: stock=${state[site].stock} < ${qty}，库存不足，购买失败。` +
+                `生成无副作用蓝操作，无需协调。`,
+                `storeBuyNowFail'()`, 'blue');
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 4. storeComment — 评论追加，ID = <site, seq>，可交换 → BLUE
+    // ══════════════════════════════════════════════════════════════════════════
+    function handleComment(site) {
+        if (isSystemLocked) return;
+        const siteLabel = site === 'eu' ? '🇪🇺 EU 节点' : '🇺🇸 US 节点';
+        const otherSite = site === 'eu' ? 'us' : 'eu';
+        const text = document.getElementById(`cmt-${site}`).value.trim();
+        if (!text) { alert('请输入评论内容'); return; }
+
+        const commentId = genId(site);
+        const shadow    = `storeComment'(commentId=${commentId}, text="${text}")`;
+
+        addLog(siteLabel, `storeComment(text="${text}")`,
+            `Generator 分配 commentId=${commentId}（二元组 ID，全局唯一）。` +
+            `评论仅追加，各评论互不干扰，满足全局交换律 → 蓝操作，本地立即生效。`,
+            shadow, 'blue');
+
+        // Apply locally, async propagate
+        state[site].comments.push({ id: commentId, text });
+        document.getElementById(`cmt-${site}`).value = '';
+        updateUI();
+
+        enqueueBlueSync(() => {
+            state[otherSite].comments.push({ id: commentId, text });
+        });
+    }
+</script>
+</body>
+</html>
