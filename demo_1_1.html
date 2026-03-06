@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>RedBlue Consistency - Bank Example (利息为红操作)</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; display: flex; height: 100vh; overflow: hidden; }
+        .left-panel { flex: 6; background: #fff; padding: 20px 40px; overflow-y: auto; border-right: 2px solid #e0e0e0; box-shadow: 2px 0 5px rgba(0,0,0,0.05); }
+        .right-panel { flex: 4; padding: 20px 40px; background: #f4f7f6; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; }
+        h1, h2 { color: #2c3e50; }
+        h1 { font-size: 1.8em; margin-top: 0; padding-bottom: 10px; border-bottom: 1px solid #eee; }
+        .description { background: #fdfdfd; padding: 15px; border-radius: 8px; border: 1px solid #ddd; margin-bottom: 20px; line-height: 1.5; font-size: 0.95em; }
+        .replica { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); text-align: center; position: relative; }
+        .balance { font-size: 2.5em; font-weight: bold; margin: 15px 0; color: #27ae60; }
+        button { padding: 12px 18px; margin: 5px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: bold; transition: opacity 0.2s; color: white; }
+        button:hover:not(:disabled) { opacity: 0.85; transform: translateY(-1px); }
+        button:disabled { background-color: #bdc3c7 !important; cursor: not-allowed; }
+        .btn-deposit { background-color: #3498db; }
+        .btn-withdraw { background-color: #e74c3c; }
+        .log-entry { margin-bottom: 12px; padding: 12px; border-left: 4px solid #ddd; background: #fdfdfd; font-family: 'Consolas', monospace; font-size: 0.9em; box-shadow: 0 1px 3px rgba(0,0,0,0.05); animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+        .log-blue { border-left-color: #3498db; }
+        .log-red { border-left-color: #e74c3c; background-color: #fff0f0; }
+        .log-generator { color: #7f8c8d; font-style: italic; margin: 4px 0; }
+        .log-shadow { font-weight: bold; font-size: 1.05em; margin-top: 4px; }
+        .blue-text { color: #3498db; }
+        .red-text { color: #e74c3c; }
+        .syncing { display: inline-block; width: 8px; height: 8px; background-color: #e74c3c; border-radius: 50%; animation: blink 1s infinite; margin-left: 5px; vertical-align: middle; }
+        @keyframes blink { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
+        .status-area { height: 24px; color: #e74c3c; font-size: 13px; font-weight: bold; margin-bottom: 10px; }
+        .lock-overlay { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,255,255,0.6); border-radius: 8px; z-index: 10; }
+        .message-channel { background: #f8f9fa; border: 2px dashed #adb5bd; border-radius: 8px; position: relative; height: 96px; overflow: hidden; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .channel-label { position: absolute; top: 5px; font-size: 11px; color: #adb5bd; user-select: none; pointer-events: none; }
+        .channel-empty { font-size: 12px; color: #ced4da; user-select: none; pointer-events: none; }
+        .msg-packet { position: absolute; background: white; border-radius: 20px; padding: 4px 14px; font-size: 11px; font-family: 'Consolas', monospace; white-space: nowrap; left: 50%; transform: translateX(-50%); box-shadow: 0 2px 8px rgba(0,0,0,0.15); pointer-events: none; }
+        .msg-eu-to-us { border: 2px solid #3498db; color: #2980b9; top: 12px; animation: travelDown linear forwards; }
+        .msg-us-to-eu { border: 2px solid #27ae60; color: #1e8449; bottom: 12px; animation: travelUp linear forwards; }
+        @keyframes travelDown { 0% { top: 12px; opacity: 1; } 70% { opacity: 1; } 100% { top: 65px; opacity: 0.35; } }
+        @keyframes travelUp { 0% { bottom: 12px; opacity: 1; } 70% { opacity: 1; } 100% { bottom: 65px; opacity: 0.35; } }
+
+        .diff-note { background: #fef9e7; border: 1px solid #f39c12; border-radius: 6px; padding: 10px 14px; margin-bottom: 14px; font-size: 0.88em; line-height: 1.5; }
+        .diff-note strong { color: #d35400; }
+    </style>
+</head>
+<body>
+    <div class="left-panel">
+        <h1>RedBlue 一致性流转日志（利息为红操作）</h1>
+
+        <div class="diff-note">
+            <strong>与 Demo 1 的区别：</strong>
+            利息操作改为直接乘法 <code>balance = balance × (1 + rate)</code>，<b>不再</b>预先计算增量 delta。
+            乘法与加法（存款）<b>不可交换</b>（先存 $20 再计 5% 利息 ≠ 先计利息再存款），
+            因此 accrueinterest' 不满足"全局可交换"条件，<b>必须标为红色</b>，需要申请全局锁协调。
+        </div>
+
+        <div class="description">
+            <p><strong>场景描述：</strong>Alice 在欧盟，Bob 在美国，双方共享一个初始余额为 $100 的异地多活银行账户。</p>
+            <ul>
+                <li><span class="blue-text">蓝操作 (Blue Ops)</span>：存款（deposit）。shadow 为 deposit'(delta)，纯加法，可与其他所有操作交换，不破坏"余额 ≥ 0"不变量，本地立即执行并异步广播。</li>
+                <li><span class="red-text">红操作 (Red Ops)</span>：取款（withdraw 成功时）和<strong>计息（accrueinterest）</strong>。
+                    <ul>
+                        <li>withdrawAck'(amount)：纯扣减，可能使余额跌破 0，不与其他取款交换 → 红色。</li>
+                        <li>accrueinterest'(rate)：乘法操作，与存款 deposit' 不可交换 → 红色。执行前需等待所有在途蓝操作同步完毕，基于全局一致余额计算利息。</li>
+                    </ul>
+                </li>
+            </ul>
+        </div>
+        <div id="logArea"></div>
+    </div>
+
+    <div class="right-panel">
+        <h2 style="margin-top: 0; text-align: center;">分布式节点控制台</h2>
+
+        <div class="replica" id="replica-eu">
+            <div class="lock-overlay" id="lock-eu"></div>
+            <h2>🇪🇺 Alice (EU 站点)</h2>
+            <div class="balance" id="balance-eu">$100.00</div>
+            <div id="status-eu" class="status-area"></div>
+            <button class="btn-deposit"  onclick="handleAction('eu', 'deposit',   20)">存款 $20 (Blue)</button>
+            <button class="btn-withdraw" onclick="handleAction('eu', 'interest',   5)">计息 5% (Red)</button>
+            <button class="btn-withdraw" onclick="handleAction('eu', 'withdraw',  70)">取款 $70 (Red)</button>
+        </div>
+
+        <div class="message-channel" id="message-channel">
+            <span class="channel-label">📡 网络消息通道 (延迟 1500ms)</span>
+            <span class="channel-empty" id="channel-empty">— 无在途消息 —</span>
+        </div>
+
+        <div class="replica" id="replica-us">
+            <div class="lock-overlay" id="lock-us"></div>
+            <h2>🇺🇸 Bob (US 站点)</h2>
+            <div class="balance" id="balance-us">$100.00</div>
+            <div id="status-us" class="status-area"></div>
+            <button class="btn-deposit"  onclick="handleAction('us', 'deposit',   10)">存款 $10 (Blue)</button>
+            <button class="btn-withdraw" onclick="handleAction('us', 'interest',   5)">计息 5% (Red)</button>
+            <button class="btn-withdraw" onclick="handleAction('us', 'withdraw',  60)">取款 $60 (Red)</button>
+        </div>
+    </div>
+
+    <script>
+        let state = { eu: 100, us: 100 };
+        const NETWORK_DELAY        = 1500;
+        const RED_COORDINATION_DELAY = 2000;
+        let isSystemLocked = false;
+        let pendingBlueSyncs = [];
+
+        function updateUI() {
+            document.getElementById('balance-eu').innerText = '$' + state.eu.toFixed(2);
+            document.getElementById('balance-us').innerText = '$' + state.us.toFixed(2);
+        }
+
+        function addLog(site, originalOp, generatorMsg, shadowOp, color) {
+            const logArea = document.getElementById('logArea');
+            const entry   = document.createElement('div');
+            entry.className = 'log-entry ' + (color === 'blue' ? 'log-blue' : 'log-red');
+            const siteName = site === 'eu' ? '🇪🇺 Alice (EU)' : '🇺🇸 Bob (US)';
+            entry.innerHTML = `
+                <div><strong>[${siteName}] 原始请求:</strong> ${originalOp}</div>
+                <div class="log-generator">-> 生成器运行: ${generatorMsg}</div>
+                <div class="log-shadow ${color}-text">-> 产生影子操作: <strong>${shadowOp} (${color.toUpperCase()})</strong></div>
+            `;
+            logArea.prepend(entry);
+        }
+
+        function setGlobalLock(locked) {
+            isSystemLocked = locked;
+            document.querySelectorAll('.status-area').forEach(div =>
+                div.innerHTML = locked ? `🔒 全局强一致性协调中 <span class="syncing"></span>` : '');
+            document.querySelectorAll('.lock-overlay').forEach(el =>
+                el.style.display = locked ? 'block' : 'none');
+            document.querySelectorAll('button').forEach(btn =>
+                btn.disabled = locked);
+        }
+
+        let msgPacketCount = 0;
+
+        function createMessagePacket(fromSite, shadowOp) {
+            const channel = document.getElementById('message-channel');
+            document.getElementById('channel-empty').style.display = 'none';
+            const packet    = document.createElement('div');
+            const direction = fromSite === 'eu' ? 'eu-to-us' : 'us-to-eu';
+            const label     = fromSite === 'eu' ? '⬇ EU→US' : '⬆ US→EU';
+            packet.className = `msg-packet msg-${direction}`;
+            packet.style.animationDuration = NETWORK_DELAY + 'ms';
+            const offset = (msgPacketCount % 3 - 1) * 30;
+            packet.style.marginLeft = offset + 'px';
+            msgPacketCount++;
+            packet.innerHTML = `${label}: <strong>${shadowOp}</strong>`;
+            channel.appendChild(packet);
+            return packet;
+        }
+
+        function removeMessagePacket(packet) {
+            packet.remove();
+            const channel = document.getElementById('message-channel');
+            if (channel.querySelectorAll('.msg-packet').length === 0)
+                document.getElementById('channel-empty').style.display = '';
+        }
+
+        function setSiteStatus(site, html) {
+            if (isSystemLocked) return;
+            document.getElementById('status-' + site).innerHTML = html;
+        }
+
+        function clearSiteStatus(site) {
+            if (isSystemLocked) return;
+            document.getElementById('status-' + site).innerHTML = '';
+        }
+
+        function enqueueBlueSync(fromSite, shadowOp, syncTask) {
+            const otherSite = fromSite === 'eu' ? 'us' : 'eu';
+            const packet    = createMessagePacket(fromSite, shadowOp);
+            setSiteStatus(fromSite, `📤 同步中: ${shadowOp} <span class="syncing"></span>`);
+
+            const timerId = setTimeout(() => {
+                removeMessagePacket(packet);
+                clearSiteStatus(fromSite);
+                setSiteStatus(otherSite, `📥 已收到: ${shadowOp}`);
+                syncTask();
+                setTimeout(() => clearSiteStatus(otherSite), 1500);
+                pendingBlueSyncs = pendingBlueSyncs.filter(t => t.id !== timerId);
+            }, NETWORK_DELAY);
+            pendingBlueSyncs.push({ id: timerId, task: syncTask, packet });
+        }
+
+        function flushPendingBlueSyncs() {
+            if (pendingBlueSyncs.length > 0) {
+                addLog('System', 'Sync Barrier',
+                    '进入红锁一致性屏障，强制完成所有处于网络延迟中的蓝操作状态同步。',
+                    'FLUSH_BLUES()', 'blue');
+                pendingBlueSyncs.forEach(sync => {
+                    clearTimeout(sync.id);
+                    if (sync.packet) removeMessagePacket(sync.packet);
+                    sync.task();
+                });
+                pendingBlueSyncs = [];
+            }
+        }
+
+        // Shared logic for red operations that modify both sites atomically
+        function executeRedShadow(site, shadowOp, generatorMsg, applyFn, originalOp, color) {
+            flushPendingBlueSyncs();
+            addLog(site, originalOp, generatorMsg, shadowOp, color);
+            setGlobalLock(true);
+            setTimeout(() => {
+                applyFn();
+                updateUI();
+                setGlobalLock(false);
+            }, RED_COORDINATION_DELAY);
+        }
+
+        function handleAction(site, actionType, amount) {
+            if (isSystemLocked) return;
+            const otherSite = site === 'eu' ? 'us' : 'eu';
+
+            if (actionType === 'deposit') {
+                // ── Blue: deposit'(amount) is a commutative additive shadow ──
+                const delta  = amount;
+                const shadow = `deposit'(${delta})`;
+                addLog(site, `deposit(${amount})`,
+                    '无副作用验证，属于增量操作，shadow=+delta，与其他操作可交换。',
+                    shadow, 'blue');
+                state[site] += delta;
+                updateUI();
+                enqueueBlueSync(site, shadow, () => {
+                    state[otherSite] += delta;
+                    updateUI();
+                });
+
+            } else if (actionType === 'interest') {
+                // ── Red: accrueinterest'(rate) is multiplicative — non-commutative ──
+                // balance × (1+rate) does NOT commute with balance + deposit:
+                //   (100 + 20) × 1.05 = 126  ≠  100 × 1.05 + 20 = 125
+                // Therefore this shadow operation must be RED.
+                const rate   = amount;
+                const shadow = `accrueinterest'(${rate}%)`;
+                executeRedShadow(
+                    site, shadow,
+                    `乘法操作与加法不可交换：(balance+deposit)×(1+rate) ≠ balance×(1+rate)+deposit。` +
+                    `当前全局余额 EU=$${state.eu.toFixed(2)}, US=$${state.us.toFixed(2)}，` +
+                    `进入强一致性协调，对全局一致余额执行乘法。`,
+                    () => {
+                        state.eu = Math.round(state.eu * (1 + rate / 100) * 100) / 100;
+                        state.us = Math.round(state.us * (1 + rate / 100) * 100) / 100;
+                    },
+                    `accrueinterest(${rate}%)`,
+                    'red'
+                );
+
+            } else if (actionType === 'withdraw') {
+                // ── Red: withdrawAck'(amount) or withdrawFail'() ──
+                const original = `withdraw(${amount})`;
+                if (state[site] >= amount) {
+                    executeRedShadow(
+                        site, `withdrawAck'(${amount})`,
+                        `全局状态验证：余额充足 (${state[site].toFixed(2)} >= ${amount})，准备扣款。`,
+                        () => { state.eu -= amount; state.us -= amount; },
+                        original, 'red'
+                    );
+                } else {
+                    flushPendingBlueSyncs();
+                    addLog(site, original,
+                        `全局状态验证：余额不足 (${state[site].toFixed(2)} < ${amount})，拒绝交易。`,
+                        `withdrawFail'()`, 'blue');
+                }
+            }
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>RedBlue Consistency - Demo 3 (完整协议)</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; display: flex; height: 100vh; overflow: hidden; }
+        .left-panel { flex: 6; background: #fff; padding: 20px 40px; overflow-y: auto; border-right: 2px solid #e0e0e0; box-shadow: 2px 0 5px rgba(0,0,0,0.05); }
+        .right-panel { flex: 4; padding: 16px 30px; background: #f4f7f6; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+        h1, h2 { color: #2c3e50; }
+        h1 { font-size: 1.8em; margin-top: 0; padding-bottom: 10px; border-bottom: 1px solid #eee; }
+        .description { background: #fdfdfd; padding: 15px; border-radius: 8px; border: 1px solid #ddd; margin-bottom: 20px; line-height: 1.6; font-size: 0.9em; }
+        .description li { margin-bottom: 4px; }
+
+        /* Replica cards */
+        .replica { background: #fff; padding: 16px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); text-align: center; position: relative; border: 2px solid transparent; transition: border-color 0.4s, box-shadow 0.4s; }
+        .replica.has-token { border-color: #f39c12; box-shadow: 0 4px 14px rgba(243,156,18,0.35); }
+        .replica h2 { margin: 0 0 6px 0; font-size: 1.1em; }
+        .balance { font-size: 2.4em; font-weight: bold; margin: 8px 0; color: #27ae60; }
+
+        /* Token badge */
+        .token-badge { display: none; background: linear-gradient(135deg, #f39c12, #d68910); color: white; font-size: 11px; font-weight: bold; padding: 3px 10px; border-radius: 12px; margin-bottom: 6px; }
+
+        /* Status area */
+        .status-area { min-height: 20px; font-size: 12px; font-weight: bold; margin-bottom: 6px; }
+
+        /* Buttons */
+        button { padding: 9px 14px; margin: 3px; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; font-weight: bold; transition: opacity 0.2s, transform 0.1s; color: white; }
+        button:hover:not(:disabled) { opacity: 0.85; transform: translateY(-1px); }
+        button:disabled { opacity: 0.55; cursor: not-allowed; }
+        .btn-deposit  { background-color: #3498db; }
+        .btn-interest { background-color: #2980b9; }
+        .btn-withdraw { background-color: #e74c3c; }
+
+        /* Message channel */
+        .message-channel { background: #f8f9fa; border: 2px dashed #adb5bd; border-radius: 8px; position: relative; height: 96px; overflow: hidden; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .channel-label { position: absolute; top: 5px; font-size: 11px; color: #adb5bd; user-select: none; pointer-events: none; }
+        .channel-empty { font-size: 12px; color: #ced4da; user-select: none; pointer-events: none; }
+        .msg-packet { position: absolute; border-radius: 20px; padding: 4px 14px; font-size: 11px; font-family: 'Consolas', monospace; white-space: nowrap; left: 50%; transform: translateX(-50%); box-shadow: 0 2px 8px rgba(0,0,0,0.15); pointer-events: none; background: white; }
+        /* Message types */
+        .msg-blue  { border: 2px solid #3498db; color: #2980b9; }
+        .msg-red   { border: 2px solid #e74c3c; color: #c0392b; background: #fff5f5; }
+        .msg-token { border: 2px solid #f39c12; color: #d68910; background: #fffbf0; }
+        /* Direction */
+        .msg-down { top: 12px; animation: travelDown linear forwards; }
+        .msg-up   { bottom: 12px; animation: travelUp linear forwards; }
+        @keyframes travelDown { 0% { top: 12px; opacity: 1; } 70% { opacity: 1; } 100% { top: 65px; opacity: 0.35; } }
+        @keyframes travelUp   { 0% { bottom: 12px; opacity: 1; } 70% { opacity: 1; } 100% { bottom: 65px; opacity: 0.35; } }
+
+        /* Log */
+        .log-entry { margin-bottom: 12px; padding: 12px; border-left: 4px solid #ddd; background: #fdfdfd; font-family: 'Consolas', monospace; font-size: 0.88em; box-shadow: 0 1px 3px rgba(0,0,0,0.05); animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+        .log-blue  { border-left-color: #3498db; }
+        .log-red   { border-left-color: #e74c3c; background-color: #fff0f0; }
+        .log-token { border-left-color: #f39c12; background-color: #fffbf0; }
+        .log-generator { color: #7f8c8d; font-style: italic; margin: 4px 0; }
+        .log-shadow { font-weight: bold; font-size: 1.05em; margin-top: 4px; }
+        .blue-text  { color: #3498db; }
+        .red-text   { color: #e74c3c; }
+        .token-text { color: #d68910; }
+
+        /* Inline syncing dot */
+        .syncing { display: inline-block; width: 8px; height: 8px; border-radius: 50%; animation: blink 1s infinite; margin-left: 5px; vertical-align: middle; }
+        .syncing-red  { background-color: #e74c3c; }
+        .syncing-blue { background-color: #3498db; }
+        .syncing-gold { background-color: #f39c12; }
+        @keyframes blink { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
+    </style>
+</head>
+<body>
+    <div class="left-panel">
+        <h1>RedBlue 一致性流转日志 (完整协议)</h1>
+        <div class="description">
+            <p><strong>场景：</strong>Alice (EU) 与 Bob (US) 共享初始余额 $100 的异地多活银行账户。</p>
+            <ul>
+                <li><span class="blue-text"><b>蓝操作</b></span>：deposit' / accrueinterest' —— 可交换、不破坏不变量，无需令牌，<b>本地立即执行</b>，后台异步广播。红色操作进行中时蓝色操作仍可发起（无全局锁）。</li>
+                <li><span class="red-text"><b>红操作</b></span>：withdrawAck' —— 不可交换，可能破坏"余额≥0"不变量。需持有<b>全局红色令牌</b>才能执行。执行前先刷新在途蓝操作（一致性屏障），生成器在全局一致状态下运行，影子操作分配全局唯一红色序号 r 后广播。</li>
+                <li><span class="token-text"><b>令牌传递</b></span>：令牌在站点间传递（延迟 800ms）。每次红色操作完成后令牌转让给对方；若对方有排队的取款请求则立即执行。无令牌的站点点击取款后进入等待队列，令牌到达时自动执行。</li>
+            </ul>
+            <p style="margin:0;color:#888;font-size:0.9em;">
+                与 Demo 1 的关键区别：① 无全局锁，蓝色操作始终可用；② 令牌机制保证红操作全局有序；③ withdrawAck' 作为消息经网络广播，而非瞬间同步。
+            </p>
+        </div>
+        <div id="logArea"></div>
+    </div>
+
+    <div class="right-panel">
+        <h2 style="margin: 0; text-align: center; font-size: 1em;">分布式节点控制台</h2>
+
+        <div class="replica" id="replica-eu">
+            <div id="token-badge-eu" class="token-badge">🏅 持有红色令牌</div>
+            <h2>🇪🇺 Alice (EU 站点)</h2>
+            <div class="balance" id="balance-eu">$100.00</div>
+            <div id="status-eu" class="status-area"></div>
+            <button class="btn-deposit"  onclick="handleAction('eu','deposit',20)">存款 $20 (Blue)</button>
+            <button class="btn-withdraw" id="btn-withdraw-eu" onclick="handleAction('eu','withdraw',70)">取款 $70 (Red)</button>
+        </div>
+
+        <div class="message-channel" id="message-channel">
+            <span class="channel-label">📡 网络消息通道 — 蓝(1500ms) / 令牌(800ms)</span>
+            <span class="channel-empty" id="channel-empty">— 无在途消息 —</span>
+        </div>
+
+        <div class="replica" id="replica-us">
+            <div id="token-badge-us" class="token-badge">🏅 持有红色令牌</div>
+            <h2>🇺🇸 Bob (US 站点)</h2>
+            <div class="balance" id="balance-us">$100.00</div>
+            <div id="status-us" class="status-area"></div>
+            <button class="btn-interest" onclick="handleAction('us','interest',5)">产生利息 5% (Blue)</button>
+            <button class="btn-withdraw" id="btn-withdraw-us" onclick="handleAction('us','withdraw',60)">取款 $60 (Red)</button>
+        </div>
+    </div>
+
+    <script>
+        // ── State ──────────────────────────────────────────────────────────────
+        let state = { eu: 100, us: 100 };
+
+        const NETWORK_DELAY = 1500;   // blue op / red shadow propagation delay
+        const TOKEN_DELAY   = 800;    // token transfer delay
+
+        let tokenHolder        = 'eu'; // which site holds the red token
+        let isRedOpActive      = false; // true while a red op is executing end-to-end
+        let isTokenTransfer    = false; // true while token is in transit
+        let pendingRedOp       = null;  // { site, amount } — one queued red op max
+        let pendingBlueSyncs   = [];
+        let redSequence        = 0;    // global red sequence number (r counter)
+        let msgPacketCount     = 0;
+
+        // ── UI Helpers ─────────────────────────────────────────────────────────
+        function updateUI() {
+            document.getElementById('balance-eu').innerText = '$' + state.eu.toFixed(2);
+            document.getElementById('balance-us').innerText = '$' + state.us.toFixed(2);
+        }
+
+        function updateTokenUI() {
+            const isEU = tokenHolder === 'eu';
+            document.getElementById('token-badge-eu').style.display = isEU ? 'inline-block' : 'none';
+            document.getElementById('token-badge-us').style.display = isEU ? 'none' : 'inline-block';
+            document.getElementById('replica-eu').className = 'replica' + (isEU ? ' has-token' : '');
+            document.getElementById('replica-us').className = 'replica' + (isEU ? '' : ' has-token');
+        }
+
+        function updateWithdrawButtons() {
+            const busy = isRedOpActive || isTokenTransfer || pendingRedOp !== null;
+            const euBtn = document.getElementById('btn-withdraw-eu');
+            const usBtn = document.getElementById('btn-withdraw-us');
+            euBtn.disabled = busy;
+            usBtn.disabled = busy;
+            euBtn.innerText = (pendingRedOp?.site === 'eu') ? '⏳ 等待令牌...' : '取款 $70 (Red)';
+            usBtn.innerText = (pendingRedOp?.site === 'us') ? '⏳ 等待令牌...' : '取款 $60 (Red)';
+        }
+
+        function setStatus(site, html, color) {
+            const el = document.getElementById('status-' + site);
+            el.innerHTML = html;
+            el.style.color = color || '#333';
+        }
+
+        function clearStatus(site) {
+            document.getElementById('status-' + site).innerHTML = '';
+        }
+
+        function addLog(site, originalOp, generatorMsg, shadowOp, color) {
+            const logArea = document.getElementById('logArea');
+            const entry   = document.createElement('div');
+            const cls     = color === 'blue' ? 'log-blue' : color === 'token' ? 'log-token' : 'log-red';
+            entry.className = 'log-entry ' + cls;
+            const siteLabel = site === 'eu' ? '🇪🇺 Alice (EU)' : site === 'us' ? '🇺🇸 Bob (US)' : '⚙️ System';
+            const txtCls    = color === 'blue' ? 'blue-text' : color === 'token' ? 'token-text' : 'red-text';
+            const colorLabel = color === 'blue' ? 'BLUE' : color === 'token' ? 'TOKEN' : 'RED';
+            entry.innerHTML = `
+                <div><strong>[${siteLabel}] 原始请求:</strong> ${originalOp}</div>
+                <div class="log-generator">-> 生成器运行: ${generatorMsg}</div>
+                <div class="log-shadow ${txtCls}">-> 产生影子操作: <strong>${shadowOp} (${colorLabel})</strong></div>
+            `;
+            logArea.prepend(entry);
+        }
+
+        // ── Message Channel ────────────────────────────────────────────────────
+        function createPacket(fromSite, text, type, durationMs) {
+            const channel = document.getElementById('message-channel');
+            document.getElementById('channel-empty').style.display = 'none';
+            const packet = document.createElement('div');
+            const dirClass  = fromSite === 'eu' ? 'msg-down' : 'msg-up';
+            const typeClass = 'msg-' + type; // msg-blue | msg-red | msg-token
+            packet.className = `msg-packet ${dirClass} ${typeClass}`;
+            packet.style.animationDuration = (durationMs || NETWORK_DELAY) + 'ms';
+            const offset = (msgPacketCount % 3 - 1) * 28;
+            packet.style.marginLeft = offset + 'px';
+            msgPacketCount++;
+            const label = fromSite === 'eu' ? '⬇ EU→US' : '⬆ US→EU';
+            packet.innerHTML = `${label}: <strong>${text}</strong>`;
+            channel.appendChild(packet);
+            return packet;
+        }
+
+        function removePacket(packet) {
+            if (packet && packet.parentNode) packet.remove();
+            if (document.getElementById('message-channel').querySelectorAll('.msg-packet').length === 0) {
+                document.getElementById('channel-empty').style.display = '';
+            }
+        }
+
+        // ── Blue Ops ───────────────────────────────────────────────────────────
+        function enqueueBlueSync(fromSite, shadowOp, syncTask) {
+            const otherSite = fromSite === 'eu' ? 'us' : 'eu';
+            const packet = createPacket(fromSite, shadowOp, 'blue', NETWORK_DELAY);
+            setStatus(fromSite, `📤 同步中: ${shadowOp} <span class="syncing syncing-blue"></span>`, '#3498db');
+
+            const timerId = setTimeout(() => {
+                removePacket(packet);
+                clearStatus(fromSite);
+                setStatus(otherSite, `📥 已收到: ${shadowOp}`, '#27ae60');
+                syncTask();
+                updateUI();
+                setTimeout(() => clearStatus(otherSite), 1500);
+                pendingBlueSyncs = pendingBlueSyncs.filter(t => t.id !== timerId);
+            }, NETWORK_DELAY);
+            pendingBlueSyncs.push({ id: timerId, task: syncTask, packet });
+        }
+
+        function flushPendingBlueSyncs() {
+            if (pendingBlueSyncs.length === 0) return;
+            addLog('System', 'Sync Barrier',
+                '红色操作前建立一致性屏障：强制完成所有在途蓝操作，确保生成器读取到全局一致状态。',
+                'FLUSH_BLUES()', 'blue');
+            pendingBlueSyncs.forEach(sync => {
+                clearTimeout(sync.id);
+                if (sync.packet) removePacket(sync.packet);
+                sync.task();
+            });
+            pendingBlueSyncs = [];
+            updateUI();
+        }
+
+        // ── Token Transfer ─────────────────────────────────────────────────────
+        // Transfer token from `fromSite` to `toSite`, then call onArrived().
+        function doTokenTransfer(fromSite, toSite, onArrived) {
+            isTokenTransfer = true;
+            updateWithdrawButtons();
+            const packet = createPacket(fromSite, '🏅 红色令牌', 'token', TOKEN_DELAY);
+            setStatus(fromSite, `📤 令牌传递给 ${toSite.toUpperCase()} <span class="syncing syncing-gold"></span>`, '#f39c12');
+
+            addLog('System', 'Token Transfer',
+                `令牌持有方 ${fromSite.toUpperCase()} 将令牌传递给 ${toSite.toUpperCase()}，保证红色操作全局有序（论文 §6.1 token-passing scheme）。`,
+                `TOKEN(${fromSite.toUpperCase()} → ${toSite.toUpperCase()})`, 'token');
+
+            setTimeout(() => {
+                removePacket(packet);
+                tokenHolder     = toSite;
+                isTokenTransfer = false;
+                updateTokenUI();
+                updateWithdrawButtons();
+                clearStatus(fromSite);
+                setStatus(toSite, '🏅 已获得红色令牌', '#f39c12');
+                setTimeout(() => clearStatus(toSite), 1000);
+                if (onArrived) onArrived();
+            }, TOKEN_DELAY);
+        }
+
+        // ── Red Op Execution (requires token) ──────────────────────────────────
+        function executeRedOp(site, amount) {
+            isRedOpActive = true;
+            updateWithdrawButtons();
+            const otherSite = site === 'eu' ? 'us' : 'eu';
+
+            // Step 1: consistency barrier — flush pending blue ops
+            flushPendingBlueSyncs();
+
+            const original = `withdraw(${amount})`;
+
+            if (state[site] >= amount) {
+                // ── Success path: generate withdrawAck' (RED shadow) ───────────
+                redSequence++;
+                const r      = redSequence;
+                const shadow = `withdrawAck'(${amount}) [r=${r}]`;
+
+                addLog(site, original,
+                    `持有令牌。Generator 在全局一致状态下运行（屏障已刷新）：` +
+                    `balance=${state[site].toFixed(2)} ≥ ${amount}，分配全局红色序号 r=${r}，` +
+                    `生成红色影子操作。影子操作将作为消息广播至所有站点。`,
+                    shadow, 'red');
+
+                // Apply locally first (token holder is the primary site)
+                state[site] -= amount;
+                updateUI();
+                setStatus(site, `📤 广播 ${shadow} <span class="syncing syncing-red"></span>`, '#e74c3c');
+
+                // Broadcast red shadow op (propagates over the network like blue ops,
+                // but globally ordered by the red sequence number r)
+                const packet = createPacket(site, shadow, 'red', NETWORK_DELAY);
+
+                setTimeout(() => {
+                    removePacket(packet);
+                    // Remote site applies the red shadow in the globally agreed total order
+                    state[otherSite] -= amount;
+                    updateUI();
+                    setStatus(otherSite, `📥 按全局顺序 r=${r} 应用 ${shadow}`, '#e74c3c');
+                    clearStatus(site);
+
+                    setTimeout(() => {
+                        clearStatus(otherSite);
+                        isRedOpActive = false;
+
+                        // After red op, pass token to the other site (Gemini token rotation)
+                        doTokenTransfer(site, otherSite, () => {
+                            if (pendingRedOp && pendingRedOp.site === otherSite) {
+                                const op    = pendingRedOp;
+                                pendingRedOp = null;
+                                clearStatus(otherSite);
+                                updateWithdrawButtons();
+                                executeRedOp(op.site, op.amount);
+                            }
+                        });
+                    }, 800);
+                }, NETWORK_DELAY);
+
+            } else {
+                // ── Fail path: generate withdrawFail'() (BLUE, no-op) ──────────
+                const shadow = `withdrawFail'()`;
+                addLog(site, original,
+                    `持有令牌。Generator 在全局一致状态下运行：balance=${state[site].toFixed(2)} < ${amount}，` +
+                    `余额不足，交易拒绝。withdrawFail'() 为蓝色 no-op 影子操作（不影响状态，无需广播）。`,
+                    shadow, 'blue');
+                setStatus(site, '❌ 余额不足，交易拒绝', '#e74c3c');
+
+                setTimeout(() => {
+                    clearStatus(site);
+                    isRedOpActive = false;
+
+                    // Still rotate the token after a failed withdraw
+                    doTokenTransfer(site, otherSite, () => {
+                        if (pendingRedOp && pendingRedOp.site === otherSite) {
+                            const op    = pendingRedOp;
+                            pendingRedOp = null;
+                            clearStatus(otherSite);
+                            updateWithdrawButtons();
+                            executeRedOp(op.site, op.amount);
+                        }
+                    });
+                }, 800);
+            }
+        }
+
+        // ── Withdraw Request Handler ───────────────────────────────────────────
+        function handleWithdraw(site, amount) {
+            // Block if a red op is already active or token is in transit
+            if (isRedOpActive || isTokenTransfer) {
+                setStatus(site, '⚠️ 红色操作进行中，请稍候', '#e67e22');
+                setTimeout(() => clearStatus(site), 1500);
+                return;
+            }
+            // Block if another pending red op is already queued
+            if (pendingRedOp) {
+                setStatus(site, '⚠️ 已有取款请求排队中', '#e67e22');
+                setTimeout(() => clearStatus(site), 1500);
+                return;
+            }
+
+            if (tokenHolder === site) {
+                // This site has the token — execute immediately
+                executeRedOp(site, amount);
+            } else {
+                // No token — queue the request and initiate token transfer
+                pendingRedOp = { site, amount };
+                updateWithdrawButtons();
+                setStatus(site, `⏳ 请求红色令牌，等待中 <span class="syncing syncing-gold"></span>`, '#e67e22');
+
+                addLog(site, `withdraw(${amount})`,
+                    `站点 ${site.toUpperCase()} 无令牌（当前令牌在 ${tokenHolder.toUpperCase()}），` +
+                    `发起令牌请求，操作进入等待队列。令牌到达后自动执行。`,
+                    '排队等待令牌...', 'token');
+
+                // Initiate token transfer from the current idle holder
+                doTokenTransfer(tokenHolder, site, () => {
+                    if (pendingRedOp && pendingRedOp.site === site) {
+                        const op    = pendingRedOp;
+                        pendingRedOp = null;
+                        clearStatus(site);
+                        updateWithdrawButtons();
+                        executeRedOp(op.site, op.amount);
+                    }
+                });
+            }
+        }
+
+        // ── Main Action Handler ────────────────────────────────────────────────
+        function handleAction(site, actionType, amount) {
+            const otherSite = site === 'eu' ? 'us' : 'eu';
+
+            if (actionType === 'deposit') {
+                const shadow = `deposit'(${amount})`;
+                addLog(site, `deposit(${amount})`,
+                    '增量操作，shadow=+delta，与其他操作可交换，无需令牌，本地立即执行。',
+                    shadow, 'blue');
+                state[site] += amount;
+                updateUI();
+                enqueueBlueSync(site, shadow, () => { state[otherSite] += amount; });
+
+            } else if (actionType === 'interest') {
+                const delta  = Math.round(state[site] * amount / 100 * 100) / 100;
+                const shadow = `accrueinterest'(${delta})`;
+                addLog(site, `accrueinterest(${amount}%)`,
+                    `Generator: delta = balance × rate = ${state[site].toFixed(2)} × ${amount}% = ${delta}。` +
+                    `Shadow 为固定增量 +${delta}，可交换，无需令牌，本地立即执行。`,
+                    shadow, 'blue');
+                state[site] += delta;
+                updateUI();
+                enqueueBlueSync(site, shadow, () => { state[otherSite] += delta; });
+
+            } else if (actionType === 'withdraw') {
+                handleWithdraw(site, amount);
+            }
+        }
+
+        // ── Init ───────────────────────────────────────────────────────────────
+        updateTokenUI();
+        updateUI();
+    </script>
+</body>
+</html>

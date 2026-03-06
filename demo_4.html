@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>RedBlue Consistency - Quoddy 社交网络</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; display: flex; height: 100vh; overflow: hidden; }
+        .left-panel  { flex: 55; background: #fff; padding: 20px 30px; overflow-y: auto; border-right: 2px solid #e0e0e0; box-shadow: 2px 0 5px rgba(0,0,0,0.05); }
+        .right-panel { flex: 45; padding: 16px 24px; background: #f4f7f6; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+        h1, h2, h3 { color: #2c3e50; margin-top: 0; }
+        h1 { font-size: 1.5em; padding-bottom: 10px; border-bottom: 1px solid #eee; }
+        .description { background: #fdfdfd; padding: 14px; border-radius: 8px; border: 1px solid #ddd; margin-bottom: 18px; line-height: 1.55; font-size: 0.92em; }
+
+        /* Replica cards */
+        .replica { background: #fff; padding: 16px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.08); position: relative; }
+
+        /* Profile header */
+        .profile-header { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+        .avatar { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1.4em; flex-shrink: 0; }
+        .avatar-eu { background: #dbeafe; }
+        .avatar-us { background: #dcfce7; }
+        .profile-info { flex: 1; }
+        .profile-name { font-weight: bold; font-size: 1em; color: #1a1a2e; }
+        .profile-stats { font-size: 11px; color: #7f8c8d; margin-top: 2px; }
+
+        /* Follow button */
+        .btn-follow     { background-color: #3498db; font-size: 11px; padding: 5px 10px; }
+        .btn-following  { background-color: #27ae60; font-size: 11px; padding: 5px 10px; }
+        .btn-follow:hover:not(:disabled)    { opacity: 0.85; }
+        .btn-following:hover:not(:disabled) { opacity: 0.85; }
+
+        /* Feed */
+        .feed-box { background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 8px; padding: 8px; min-height: 90px; max-height: 160px; overflow-y: auto; margin-bottom: 10px; }
+        .feed-empty { color: #adb5bd; font-size: 12px; text-align: center; padding: 20px 0; }
+        .post-card { background: white; border: 1px solid #e9ecef; border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; font-size: 12px; }
+        .post-card:last-child { margin-bottom: 0; }
+        .post-card.remote { border-left: 3px solid #3498db; }
+        .post-card.local  { border-left: 3px solid #27ae60; }
+        .post-author { font-weight: bold; color: #34495e; margin-bottom: 3px; font-size: 11px; }
+        .post-text   { color: #2c3e50; line-height: 1.4; }
+        .post-footer { display: flex; align-items: center; gap: 10px; margin-top: 5px; }
+        .btn-endorse { background: none; border: 1px solid #ddd; border-radius: 10px; padding: 2px 8px; font-size: 11px; color: #555; cursor: pointer; font-weight: normal; display: flex; align-items: center; gap: 3px; transition: all 0.15s; }
+        .btn-endorse:hover:not(:disabled) { background: #fff3cd; border-color: #ffc107; transform: none; }
+        .btn-endorse.endorsed { background: #fff3cd; border-color: #ffc107; color: #856404; }
+        .comment-count { font-size: 11px; color: #7f8c8d; }
+        .sync-tag { font-size: 10px; color: #3498db; margin-left: auto; animation: fadeIn 0.3s; }
+
+        /* Action areas */
+        .action-group { margin-bottom: 8px; }
+        .action-row { display: flex; gap: 6px; align-items: center; }
+        .action-row input[type=text] { flex: 1; padding: 6px 9px; border: 1px solid #dee2e6; border-radius: 6px; font-size: 12px; font-family: inherit; }
+        button { padding: 7px 12px; border: none; border-radius: 5px; cursor: pointer; font-size: 12px; font-weight: bold; transition: opacity 0.2s, transform 0.1s; color: white; }
+        button:hover:not(:disabled) { opacity: 0.85; transform: translateY(-1px); }
+        button:disabled { background-color: #bdc3c7 !important; cursor: not-allowed; opacity: 0.65; }
+        .btn-blue { background-color: #3498db; }
+        .btn-post { background-color: #8e44ad; }
+
+        /* No-lock notice */
+        .no-lock-badge { background: #d5f5e3; border: 1px solid #a9dfbf; color: #1e8449; border-radius: 6px; padding: 5px 10px; font-size: 11px; font-weight: bold; text-align: center; margin-bottom: 10px; }
+
+        /* Log */
+        .log-entry { margin-bottom: 12px; padding: 12px; border-left: 4px solid #ddd; background: #fdfdfd; font-family: 'Consolas', monospace; font-size: 0.88em; box-shadow: 0 1px 3px rgba(0,0,0,0.05); animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+        .log-blue { border-left-color: #3498db; }
+        .log-generator { color: #7f8c8d; font-style: italic; margin: 4px 0; }
+        .log-shadow    { font-weight: bold; font-size: 1.05em; margin-top: 4px; }
+        .blue-text  { color: #3498db; }
+
+        .syncing { display: inline-block; width: 8px; height: 8px; background-color: #3498db; border-radius: 50%; animation: blink 1s infinite; margin-left: 5px; vertical-align: middle; }
+        @keyframes blink { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
+    </style>
+</head>
+<body>
+
+<div class="left-panel">
+    <h1>RedBlue 一致性：Quoddy 社交网络平台</h1>
+    <div class="description">
+        <p>基于 OSDI'12 论文 §7.3 的 <strong>Quoddy</strong> 在线社交网络（类似 Twitter）。场景：Alice（EU 数据中心）与 Bob（US 数据中心）。</p>
+        <p><b>论文结论（Table 2）：Quoddy 共有 15 个事务，其中 11 个只读，4 个更新事务，<span style="color:#27ae60;font-weight:bold;">红色操作数量 = 0</span>。</b></p>
+        <p>原因：社交网络的所有操作均满足全局交换律——动态、评论、点赞、关注均为追加性操作，不存在"余额 ≥ 0"式的强不变量，因此系统<b>完全不需要全局锁</b>，所有操作均为蓝色，延迟最低。</p>
+        <p><b>四个更新事务的影子操作分类：</b></p>
+        <ul style="margin:4px 0; padding-left:18px; line-height:1.9;">
+            <li><span class="blue-text"><b>postStatus'(postId, text)</b></span>：发布动态。postId = &lt;site, seq&gt; 全局唯一，动态只追加，各站点顺序无关 → <b>蓝操作</b>。</li>
+            <li><span class="blue-text"><b>follow'(follower, target)</b></span>：关注用户。关注关系为集合元素的添加，集合加法可交换，不存在冲突 → <b>蓝操作</b>。</li>
+            <li><span class="blue-text"><b>endorse'(endorseId, postId)</b></span>：点赞动态。点赞计数为递增型 CRDT 计数器，加法可交换 → <b>蓝操作</b>。</li>
+            <li><span class="blue-text"><b>addComment'(commentId, postId, text)</b></span>：发表评论。commentId = &lt;site, seq&gt; 全局唯一，评论追加，各站点顺序无关 → <b>蓝操作</b>。</li>
+        </ul>
+        <p style="margin:6px 0 0; color:#888; font-size:0.9em;">与银行（Demo 1）、TPC-W（Demo 2）、RUBiS（Demo 3）的关键区别：Quoddy 无任何红色操作，所有写操作均无需全局协调，异步广播即可达成最终一致性。</p>
+    </div>
+    <div id="logArea"></div>
+</div>
+
+<div class="right-panel">
+    <h2 style="text-align:center; margin-bottom:0; font-size:1.05em;">分布式社交节点控制台</h2>
+    <div class="no-lock-badge">✅ Quoddy 全系统无红色操作 — 永远不会出现全局锁</div>
+
+    <!-- EU Site - Alice -->
+    <div class="replica" id="replica-eu">
+        <div class="profile-header">
+            <div class="avatar avatar-eu">🌍</div>
+            <div class="profile-info">
+                <div class="profile-name">Alice &nbsp;<span style="font-size:11px;color:#7f8c8d;">EU 数据中心</span></div>
+                <div class="profile-stats" id="stats-eu">动态: 0 | 获赞: 0 | 评论: 0 | 关注者: 0</div>
+            </div>
+            <button id="btn-follow-eu" class="btn-follow" onclick="handleFollow('eu')">关注 Bob</button>
+        </div>
+
+        <div class="feed-box" id="feed-eu">
+            <div class="feed-empty">暂无动态，发布第一条吧！</div>
+        </div>
+
+        <div class="action-group">
+            <div class="action-row" style="margin-bottom:6px;">
+                <input type="text" id="post-eu" placeholder="发布动态... (postStatus)">
+                <button class="btn-post" onclick="handlePost('eu')">发布</button>
+            </div>
+            <div class="action-row">
+                <input type="text" id="cmt-eu" placeholder="评论最新动态... (addComment)">
+                <button class="btn-blue" onclick="handleComment('eu')">评论</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- US Site - Bob -->
+    <div class="replica" id="replica-us">
+        <div class="profile-header">
+            <div class="avatar avatar-us">🗽</div>
+            <div class="profile-info">
+                <div class="profile-name">Bob &nbsp;<span style="font-size:11px;color:#7f8c8d;">US 数据中心</span></div>
+                <div class="profile-stats" id="stats-us">动态: 0 | 获赞: 0 | 评论: 0 | 关注者: 0</div>
+            </div>
+            <button id="btn-follow-us" class="btn-follow" onclick="handleFollow('us')">关注 Alice</button>
+        </div>
+
+        <div class="feed-box" id="feed-us">
+            <div class="feed-empty">暂无动态，发布第一条吧！</div>
+        </div>
+
+        <div class="action-group">
+            <div class="action-row" style="margin-bottom:6px;">
+                <input type="text" id="post-us" placeholder="发布动态... (postStatus)">
+                <button class="btn-post" onclick="handlePost('us')">发布</button>
+            </div>
+            <div class="action-row">
+                <input type="text" id="cmt-us" placeholder="评论最新动态... (addComment)">
+                <button class="btn-blue" onclick="handleComment('us')">评论</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ── State ──────────────────────────────────────────────────────────────────
+    // Quoddy has 0 red operations. No global lock, no isSystemLocked flag.
+    // All operations are BLUE: local-first, async broadcast to other site.
+
+    // Per-site state. Each site holds its own view of posts, follows, etc.
+    // Data may temporarily differ between sites (eventual consistency).
+    let state = {
+        eu: {
+            posts: [],       // posts visible at EU (local + remotely synced)
+            follows: false,  // whether EU follows US (Bob)
+            followers: 0     // how many remote sites follow EU (Alice)
+        },
+        us: {
+            posts: [],       // posts visible at US
+            follows: false,  // whether US follows EU (Alice)
+            followers: 0     // how many remote sites follow US (Bob)
+        }
+    };
+
+    // Per-site sequence counters for globally unique pair IDs: <site, seq>.
+    // Paper §7.1: ID = <appproxy_id, seqnumber> — eliminates need for coordination.
+    let seqNum = { eu: 0, us: 0 };
+
+    const NETWORK_DELAY  = 1500;
+    let pendingBlueSyncs = [];
+
+    const SITE_NAMES  = { eu: 'Alice', us: 'Bob' };
+    const OTHER_NAMES = { eu: 'Bob',   us: 'Alice' };
+    const OTHER_SITE  = { eu: 'us',    us: 'eu' };
+    const FLAGS       = { eu: '🌍',   us: '🗽' };
+
+    // ── Pair ID Generator ──────────────────────────────────────────────────────
+    function genId(site) {
+        seqNum[site]++;
+        return `${site.toUpperCase()}-${seqNum[site]}`;
+    }
+
+    // ── Async Blue Sync ────────────────────────────────────────────────────────
+    function enqueueBlueSync(syncTask) {
+        const timerId = setTimeout(() => {
+            syncTask();
+            updateUI();
+            pendingBlueSyncs = pendingBlueSyncs.filter(t => t.id !== timerId);
+        }, NETWORK_DELAY);
+        pendingBlueSyncs.push({ id: timerId, task: syncTask });
+    }
+
+    // ── Logging ────────────────────────────────────────────────────────────────
+    function addLog(siteLabel, originalOp, generatorMsg, shadowOp) {
+        const logArea = document.getElementById('logArea');
+        const entry   = document.createElement('div');
+        entry.className = 'log-entry log-blue';
+        entry.innerHTML = `
+            <div><strong>[${siteLabel}] 原始事务:</strong> ${originalOp}</div>
+            <div class="log-generator">-> Generator 计算: ${generatorMsg}</div>
+            <div class="log-shadow blue-text">-> 影子操作 (Shadow): <strong>${shadowOp} (BLUE)</strong></div>
+        `;
+        logArea.prepend(entry);
+    }
+
+    // ── UI Rendering ───────────────────────────────────────────────────────────
+    function updateUI() {
+        ['eu', 'us'].forEach(site => renderSite(site));
+    }
+
+    function renderSite(site) {
+        const s       = state[site];
+        const other   = OTHER_SITE[site];
+        const posts   = s.posts;
+
+        // Stats
+        const totalLikes    = posts.reduce((sum, p) => sum + p.likes, 0);
+        const totalComments = posts.reduce((sum, p) => sum + p.comments.length, 0);
+        document.getElementById(`stats-${site}`).innerText =
+            `动态: ${posts.length} | 获赞: ${totalLikes} | 评论: ${totalComments} | 关注者: ${s.followers}`;
+
+        // Follow button
+        const followBtn = document.getElementById(`btn-follow-${site}`);
+        if (s.follows) {
+            followBtn.className  = 'btn-following';
+            followBtn.innerText  = `已关注 ${OTHER_NAMES[site]} ✓`;
+        } else {
+            followBtn.className  = 'btn-follow';
+            followBtn.innerText  = `关注 ${OTHER_NAMES[site]}`;
+        }
+
+        // Feed
+        const feedEl = document.getElementById(`feed-${site}`);
+        if (posts.length === 0) {
+            feedEl.innerHTML = '<div class="feed-empty">暂无动态，发布第一条吧！</div>';
+            return;
+        }
+
+        feedEl.innerHTML = '';
+        // Show newest first, at most 5
+        [...posts].reverse().slice(0, 5).forEach(post => {
+            const isLocal = post.authorSite === site;
+            const card    = document.createElement('div');
+            card.className = `post-card ${isLocal ? 'local' : 'remote'}`;
+
+            const endorsedSet = post.endorsedBy || new Set();
+            const alreadyEndorsed = endorsedSet.has(site);
+
+            card.innerHTML = `
+                <div class="post-author">${FLAGS[post.authorSite]} ${post.authorName}</div>
+                <div class="post-text">${escHtml(post.text)}</div>
+                <div class="post-footer">
+                    <button class="btn-endorse ${alreadyEndorsed ? 'endorsed' : ''}"
+                            onclick="handleEndorse('${site}', '${post.id}')"
+                            ${alreadyEndorsed ? 'title="已点赞"' : ''}>
+                        👍 ${post.likes}
+                    </button>
+                    <span class="comment-count">💬 ${post.comments.length}</span>
+                    ${post.syncing ? '<span class="sync-tag">同步中 <span class="syncing"></span></span>' : ''}
+                </div>
+                ${post.comments.length > 0 ? renderComments(post.comments) : ''}
+            `;
+            feedEl.appendChild(card);
+        });
+    }
+
+    function renderComments(comments) {
+        const last2 = comments.slice(-2);
+        return `<div style="margin-top:4px; padding-top:4px; border-top:1px solid #f0f0f0;">
+            ${last2.map(c => `<div style="font-size:10px; color:#555;">
+                <b>${FLAGS[c.authorSite]} ${c.authorName}:</b> ${escHtml(c.text)}
+            </div>`).join('')}
+        </div>`;
+    }
+
+    function escHtml(s) {
+        return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    // ── 1. postStatus — 发布动态 → BLUE ───────────────────────────────────────
+    function handlePost(site) {
+        const other = OTHER_SITE[site];
+        const input = document.getElementById(`post-${site}`);
+        const text  = input.value.trim();
+        if (!text) { input.focus(); return; }
+
+        const postId = genId(site);
+        const shadow = `postStatus'(postId=${postId}, author="${SITE_NAMES[site]}", text="${text}")`;
+
+        addLog(
+            `${FLAGS[site]} ${SITE_NAMES[site]} (${site.toUpperCase()})`,
+            `postStatus(text="${text}")`,
+            `Generator 分配 postId=${postId}（二元组 ID = <${site.toUpperCase()}, ${seqNum[site]}>，全局唯一，无需协调）。` +
+            `动态追加到本地 feed，满足全局交换律（各动态相互独立）。`,
+            shadow
+        );
+
+        // Create post object
+        const post = {
+            id: postId, authorSite: site, authorName: SITE_NAMES[site],
+            text, likes: 0, endorsedBy: new Set(), comments: [], syncing: true
+        };
+
+        // Apply locally immediately
+        state[site].posts.push(post);
+        input.value = '';
+        updateUI();
+
+        // Async broadcast to other site (eventually consistent)
+        enqueueBlueSync(() => {
+            // Deep-copy the post for the remote site view
+            const remoteCopy = {
+                ...post,
+                endorsedBy: new Set(post.endorsedBy),
+                comments: [...post.comments],
+                syncing: false
+            };
+            state[other].posts.push(remoteCopy);
+            post.syncing = false;
+        });
+    }
+
+    // ── 2. follow — 关注用户 → BLUE ───────────────────────────────────────────
+    function handleFollow(site) {
+        const other  = OTHER_SITE[site];
+        const action = state[site].follows ? 'unfollow' : 'follow';
+        const shadow = `follow'(follower="${SITE_NAMES[site]}", target="${OTHER_NAMES[site]}", action=${action})`;
+
+        addLog(
+            `${FLAGS[site]} ${SITE_NAMES[site]} (${site.toUpperCase()})`,
+            `${action}(target="${OTHER_NAMES[site]}")`,
+            `关注关系为集合操作（添加/移除有序对 <follower, target>），集合的加减法满足全局交换律。` +
+            `本地立即更新关注状态，异步通知对方站点更新粉丝计数。`,
+            shadow
+        );
+
+        // Apply locally
+        state[site].follows = !state[site].follows;
+        updateUI();
+
+        // Async update the other site's follower count
+        enqueueBlueSync(() => {
+            state[other].followers += state[site].follows ? 1 : -1;
+            if (state[other].followers < 0) state[other].followers = 0;
+        });
+    }
+
+    // ── 3. endorse — 点赞 → BLUE ──────────────────────────────────────────────
+    function handleEndorse(site, postId) {
+        const other = OTHER_SITE[site];
+
+        // Find post in local feed
+        const post = state[site].posts.find(p => p.id === postId);
+        if (!post) return;
+        if (post.endorsedBy.has(site)) return; // already endorsed
+
+        const endorseId = genId(site);
+        const shadow = `endorse'(endorseId=${endorseId}, postId=${postId}, endorser="${SITE_NAMES[site]}")`;
+
+        addLog(
+            `${FLAGS[site]} ${SITE_NAMES[site]} (${site.toUpperCase()})`,
+            `endorse(postId=${postId})`,
+            `点赞计数为 CRDT G-Counter（单调递增计数器），加法操作满足交换律、结合律，无需全局协调。` +
+            `endorseId=${endorseId}（二元组 ID，全局唯一）。`,
+            shadow
+        );
+
+        // Apply locally
+        post.likes++;
+        post.endorsedBy.add(site);
+        updateUI();
+
+        // Async propagate like to other site
+        enqueueBlueSync(() => {
+            const remotePost = state[other].posts.find(p => p.id === postId);
+            if (remotePost) {
+                remotePost.likes++;
+                // endorsedBy is per-site view, don't sync the set itself
+            }
+            // If post hasn't synced to other site yet, like will be included when it does
+        });
+    }
+
+    // ── 4. addComment — 评论 → BLUE ───────────────────────────────────────────
+    function handleComment(site) {
+        const other = OTHER_SITE[site];
+        const input = document.getElementById(`cmt-${site}`);
+        const text  = input.value.trim();
+        if (!text) { input.focus(); return; }
+
+        // Comment on the most recent post visible at this site
+        const allPosts = state[site].posts;
+        if (allPosts.length === 0) {
+            alert('暂无动态可评论，请先发布一条动态！');
+            return;
+        }
+        const targetPost = allPosts[allPosts.length - 1]; // most recent
+
+        const commentId = genId(site);
+        const shadow = `addComment'(commentId=${commentId}, postId=${targetPost.id}, text="${text}")`;
+
+        addLog(
+            `${FLAGS[site]} ${SITE_NAMES[site]} (${site.toUpperCase()})`,
+            `addComment(postId=${targetPost.id}, text="${text}")`,
+            `评论为追加操作，commentId=${commentId}（二元组 ID = <${site.toUpperCase()}, ${seqNum[site]}>，全局唯一）。` +
+            `各评论独立存在，追加操作满足全局交换律（评论集合的并集与顺序无关）。`,
+            shadow
+        );
+
+        const comment = { id: commentId, authorSite: site, authorName: SITE_NAMES[site], text };
+
+        // Apply locally
+        targetPost.comments.push(comment);
+        input.value = '';
+        updateUI();
+
+        // Async propagate to other site
+        enqueueBlueSync(() => {
+            const remotePost = state[other].posts.find(p => p.id === targetPost.id);
+            if (remotePost) {
+                remotePost.comments.push({ ...comment });
+            }
+            // If post hasn't arrived at other site yet, comment will be lost in this simplified demo.
+            // In production Gemini, causal ordering ensures comment arrives after the post it references.
+        });
+    }
+
+    // ── Init ───────────────────────────────────────────────────────────────────
+    updateUI();
+</script>
+</body>
+</html>
