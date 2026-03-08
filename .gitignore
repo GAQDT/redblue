@@ -1,0 +1,34 @@
+# ── Go ────────────────────────────────────────────────────────────────────────
+redblue-go/server/bin/*
+!redblue-go/server/bin/.gitkeep
+redblue-go/server/*.exe
+redblue-go/server/bench.exe
+redblue-go/server/webui.exe
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+
+# ── Data files (generated) ────────────────────────────────────────────────────
+redblue-go/data/bank/*.dat
+redblue-go/data/tpcw/*.dat
+
+# ── OS / Editor ───────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+*.code-workspace
+
+# ── Logs / Temp ───────────────────────────────────────────────────────────────
+*.log
+*.tmp

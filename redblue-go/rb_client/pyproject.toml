@@ -1,0 +1,13 @@
+[tool.poetry]
+name = "redblue-client"
+version = "0.1.0"
+description = "Python client for the redblue-go JSON/TCP node protocol"
+authors = []
+packages = [{ include = "redblue" }]
+
+[tool.poetry.dependencies]
+python = "^3.10"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
