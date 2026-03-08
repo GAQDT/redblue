@@ -290,39 +290,34 @@ func GetOperationLatencyMs(isRed bool, outstanding int, numSites int) float64 {
 		return 0
 	}
 
-	// Base latencies from paper Figure 9 (approximate)
+	// Base latencies from paper Figure 9 (approximate at low outstanding):
+	//   BLUE: ~5ms  (local commit, async replication — client does NOT wait for network)
+	//   RED:  ~90ms (flush_barrier + apply_red require one full RTT: ~80ms + ~10ms proc)
 	var baseLatency float64
 	if isRed {
-		// Red operations: ~90ms at low load (from 0Blue/100Red line)
 		baseLatency = 90.0
 	} else {
-		// Blue operations: ~5ms at low load (from 100Blue/0Red line)
 		baseLatency = 5.0
 	}
 
-	// Queuing delay increases with outstanding
-	// Model: latency = base * (1 + factor * outstanding^1.5)
-	var queuingFactor float64
+	// Queuing delay model:
+	//   BLUE: linear (power=1.0), factor=0.40
+	//     latency = 5 * (1 + 0.40 * outstanding)
+	//     outstanding=8 → ~21ms; throughput never turns back in tested range.
+	//   RED: super-linear (power=1.5), factor=0.08
+	//     global serialization causes steep queueing; paper RED curve does turn back.
+	var queuingFactor, queuingPower float64
 	if isRed {
 		queuingFactor = 0.08
+		queuingPower = 1.5
 	} else {
-		queuingFactor = 0.03
+		queuingFactor = 0.40
+		queuingPower = 1.0
 	}
 
-	loadFactor := 1.0 + queuingFactor*math.Pow(float64(outstanding), 1.5)
-	latency := baseLatency * loadFactor
-
-	// Add network factor based on number of sites
-	// 2-site: US-East <-> US-West (80ms RTT from Table 3)
-	if numSites >= 2 {
-		networkFactor := 0.5
-		if isRed {
-			networkFactor = 1.0
-		}
-		latency += 80.0 * networkFactor
-	}
-
-	return latency
+	loadFactor := 1.0 + queuingFactor*math.Pow(float64(outstanding), queuingPower)
+	_ = numSites
+	return baseLatency * loadFactor
 }
 
 // ── RED retry helper ──────────────────────────────────────────────────────────

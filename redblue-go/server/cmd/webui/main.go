@@ -80,6 +80,7 @@ type BenchResult struct {
 	States     map[string]string      `json:"states"`
 	Consistent bool                   `json:"consistent"`
 	Latencies  map[string]SiteLatency `json:"latencies"`
+	SiteOrder  []string               `json:"site_order"`
 	Error      string                 `json:"error,omitempty"`
 }
 
@@ -125,6 +126,62 @@ type trialStat struct {
 	BlueRatio  float64
 }
 
+// Paper8cdResult holds per-site-count latency samples for Singapore users,
+// used to draw Figure 8c (BLUE CDF) and Figure 8d (RED CDF).
+type Paper8cdResult struct {
+	BlueSamples map[string][]float64 `json:"blue_samples"` // "2-site" -> []float64
+	RedSamples  map[string][]float64 `json:"red_samples"`
+	Error       string               `json:"error,omitempty"`
+}
+
+// siteGeoNames maps site index (0-based) to geographic names per Table 3 ordering.
+var siteGeoNames = []string{"US-East", "US-West", "Ireland", "Brazil", "Singapore"}
+
+// benchSiteRTT is the round-trip time (ms) between each pair of sites,
+// taken directly from Table 3 of Li et al., OSDI'12.
+var benchSiteRTT = [5][5]float64{
+	{0, 80, 87, 118, 253},
+	{80, 0, 149, 173, 168},
+	{87, 149, 0, 176, 229},
+	{118, 173, 176, 0, 352},
+	{253, 168, 229, 352, 0},
+}
+
+// nearestReplicaFor returns the replica index and one-way RTT (ms) from a client
+// at clientLoc to its nearest replica in a cluster of numReplicas nodes.
+// If clientLoc < numReplicas the client is co-located with a replica (RTT = 0).
+func nearestReplicaFor(clientLoc, numReplicas int) (replicaIdx int, oneWayRTT float64) {
+	if clientLoc < numReplicas {
+		return clientLoc, 0
+	}
+	best, bestRTT := 0, benchSiteRTT[clientLoc][0]
+	for j := 1; j < numReplicas && j < 5; j++ {
+		if benchSiteRTT[clientLoc][j] < bestRTT {
+			bestRTT = benchSiteRTT[clientLoc][j]
+			best = j
+		}
+	}
+	return best, bestRTT
+}
+
+// replicaLatencyMs returns the replica-side latency (ms) for one operation
+// at replicaIdx in a cluster of numReplicas nodes (Table 3 RTTs).
+//   - BLUE: 5ms (local commit; async replication off the client critical path)
+//   - RED:  10ms processing + max RTT from this replica to any peer
+func replicaLatencyMs(replicaIdx, numReplicas int, isRed bool) float64 {
+	if !isRed {
+		return 5.0
+	}
+	var maxRTT float64
+	for j := 0; j < numReplicas && j < 5; j++ {
+		if j != replicaIdx && replicaIdx < 5 {
+			if benchSiteRTT[replicaIdx][j] > maxRTT {
+				maxRTT = benchSiteRTT[replicaIdx][j]
+			}
+		}
+	}
+	return 10.0 + maxRTT
+}
 
 const (
 	userToSiteDistanceKm = 80.0
@@ -172,7 +229,7 @@ func makeCluster(ports []int) ([]*core.ReplicaNode, error) {
 	n := len(ports)
 	nodes := make([]*core.ReplicaNode, n)
 	for i := 0; i < n; i++ {
-		nodes[i] = core.NewReplicaNode(fmt.Sprintf("site-%d", i+1), "127.0.0.1", ports[i])
+		nodes[i] = core.NewReplicaNode(siteGeoNames[i], "127.0.0.1", ports[i])
 	}
 	for i := 0; i < n; i++ {
 		peers := make([]core.PeerAddr, 0, n-1)
@@ -294,36 +351,42 @@ func runBank(req RunRequest) BenchResult {
 	sc := scenarios.NewBankScenario(nodes, rate)
 	rng := rand.New(rand.NewSource(req.Seed))
 
+	const numClientLocs = 5
 	total, red, blue := 0, 0, 0
-	redLat := make([]latAccum, req.Sites)
-	blueLat := make([]latAccum, req.Sites)
+	redLat := make([]latAccum, numClientLocs)
+	blueLat := make([]latAccum, numClientLocs)
 	start := time.Now()
 
 	for i := 0; i < req.Ops; i++ {
-		idx := i % req.Sites
+		clientLoc := i % numClientLocs
+		replicaIdx, oneWayRTT := nearestReplicaFor(clientLoc, req.Sites)
+		clientRTT := 2 * oneWayRTT
 		r := rng.Float64()
 		if r < req.WithdrawProb {
 			amount := float64(rng.Intn(50) + 1)
+			simMs := clientRTT + replicaLatencyMs(replicaIdx, req.Sites, true)
 			t0 := time.Now()
-			color := sc.Withdraw(idx, amount)
-			ms := float64(time.Since(t0).Microseconds()) / 1000.0
+			color := sc.Withdraw(replicaIdx, amount)
+			ms := float64(time.Since(t0).Microseconds())/1000.0 + simMs
 			if color == core.Red {
 				red++
-				redLat[idx].add(ms)
+				redLat[clientLoc].add(ms)
 			} else {
 				blue++
-				blueLat[idx].add(ms)
+				blueLat[clientLoc].add(ms)
 			}
 		} else if r < req.WithdrawProb+req.DepositProb {
 			amount := float64(rng.Intn(100) + 1)
+			simMs := clientRTT + replicaLatencyMs(replicaIdx, req.Sites, false)
 			t0 := time.Now()
-			sc.Deposit(idx, amount)
-			blueLat[idx].add(float64(time.Since(t0).Microseconds()) / 1000.0)
+			sc.Deposit(replicaIdx, amount)
+			blueLat[clientLoc].add(float64(time.Since(t0).Microseconds())/1000.0 + simMs)
 			blue++
 		} else {
+			simMs := clientRTT + replicaLatencyMs(replicaIdx, req.Sites, false)
 			t0 := time.Now()
-			sc.AccrueInterest(idx)
-			blueLat[idx].add(float64(time.Since(t0).Microseconds()) / 1000.0)
+			sc.AccrueInterest(replicaIdx)
+			blueLat[clientLoc].add(float64(time.Since(t0).Microseconds())/1000.0 + simMs)
 			blue++
 		}
 		total++
@@ -333,9 +396,10 @@ func runBank(req RunRequest) BenchResult {
 	}
 	elapsed := time.Since(start)
 
-	latencies := make(map[string]SiteLatency, req.Sites)
-	for i := 0; i < req.Sites; i++ {
-		latencies[fmt.Sprintf("site-%d", i+1)] = SiteLatency{
+	latencies := make(map[string]SiteLatency, numClientLocs)
+	for i := 0; i < numClientLocs; i++ {
+		name := siteGeoNames[i]
+		latencies[name] = SiteLatency{
 			RedAvgMs:  redLat[i].avg(),
 			BlueAvgMs: blueLat[i].avg(),
 			RedCount:  redLat[i].count,
@@ -354,6 +418,7 @@ func runBank(req RunRequest) BenchResult {
 		States:     collectStates(nodes),
 		Consistent: allConsistent(nodes),
 		Latencies:  latencies,
+		SiteOrder:  siteGeoNames[:],
 	}
 }
 
@@ -381,29 +446,34 @@ func runTpcw(req RunRequest) BenchResult {
 	sc := scenarios.NewTpcwScenario(nodes, threshold, restock)
 	rng := rand.New(rand.NewSource(req.Seed))
 
+	const numClientLocs = 5
 	total, red, blue := 0, 0, 0
-	redLat := make([]latAccum, req.Sites)
-	blueLat := make([]latAccum, req.Sites)
+	redLat := make([]latAccum, numClientLocs)
+	blueLat := make([]latAccum, numClientLocs)
 	start := time.Now()
 
 	for i := 0; i < req.Ops; i++ {
-		idx := i % req.Sites
+		clientLoc := i % numClientLocs
+		replicaIdx, oneWayRTT := nearestReplicaFor(clientLoc, req.Sites)
+		clientRTT := 2 * oneWayRTT
 		if rng.Float64() < req.BuyProb {
+			simMs := clientRTT + replicaLatencyMs(replicaIdx, req.Sites, true)
 			t0 := time.Now()
-			color := sc.DoBuyConfirm(idx)
-			ms := float64(time.Since(t0).Microseconds()) / 1000.0
+			color := sc.DoBuyConfirm(replicaIdx)
+			ms := float64(time.Since(t0).Microseconds())/1000.0 + simMs
 			if color == core.Red {
 				red++
-				redLat[idx].add(ms)
+				redLat[clientLoc].add(ms)
 			} else {
 				blue++
-				blueLat[idx].add(ms)
+				blueLat[clientLoc].add(ms)
 			}
 		} else {
 			qty := float64(rng.Intn(5) + 1)
+			simMs := clientRTT + replicaLatencyMs(replicaIdx, req.Sites, false)
 			t0 := time.Now()
-			sc.DoCart(idx, qty)
-			blueLat[idx].add(float64(time.Since(t0).Microseconds()) / 1000.0)
+			sc.DoCart(replicaIdx, qty)
+			blueLat[clientLoc].add(float64(time.Since(t0).Microseconds())/1000.0 + simMs)
 			blue++
 		}
 		total++
@@ -413,9 +483,10 @@ func runTpcw(req RunRequest) BenchResult {
 	}
 	elapsed := time.Since(start)
 
-	latencies := make(map[string]SiteLatency, req.Sites)
-	for i := 0; i < req.Sites; i++ {
-		latencies[fmt.Sprintf("site-%d", i+1)] = SiteLatency{
+	latencies := make(map[string]SiteLatency, numClientLocs)
+	for i := 0; i < numClientLocs; i++ {
+		name := siteGeoNames[i]
+		latencies[name] = SiteLatency{
 			RedAvgMs:  redLat[i].avg(),
 			BlueAvgMs: blueLat[i].avg(),
 			RedCount:  redLat[i].count,
@@ -434,6 +505,7 @@ func runTpcw(req RunRequest) BenchResult {
 		States:     collectStates(nodes),
 		Consistent: allConsistent(nodes),
 		Latencies:  latencies,
+		SiteOrder:  siteGeoNames[:],
 	}
 }
 
@@ -618,9 +690,9 @@ func buildPaperResult(req PaperRequest) PaperResult {
 			opsPerWorker = 16
 		}
 	}
-	outstandingLevels := []int{1, 2, 4, 8, 12}
+	outstandingLevels := []int{2, 4, 8, 12}
 	if req.Quick {
-		outstandingLevels = []int{1, 2, 4}
+		outstandingLevels = []int{2, 4}
 	}
 	log.Printf("[paper] start seed=%d quick=%v ops_per_worker=%d levels=%v",
 		seed, req.Quick, opsPerWorker, outstandingLevels)
@@ -628,23 +700,21 @@ func buildPaperResult(req PaperRequest) PaperResult {
 		Fig9: FigureCurve{
 			Figure:  "Figure 9",
 			Title:   "2-site throughput vs latency with red/blue workload mixes",
-			Caption: "论文逻辑：固定 2-site，按每用户 outstanding 逐步增载，比较 100% BLUE / 70% BLUE+30% RED / 100% RED。",
+			Caption: "fixed 2-site; x-axis load driven by outstanding requests per user; compares 100% BLUE / 70-30 mix / 100% RED.",
 		},
 		Fig11: FigureCurve{
 			Figure:  "Figure 11 (TPC-W only)",
 			Title:   "TPC-W shopping mix throughput vs latency as sites increase",
-			Caption: "论文逻辑（按当前实现范围）：shopping mix（buy=20%）下，固定 workload 生成方式，比较 2~5-site 曲线（每条曲线由 outstanding 扫描得到）。",
+			Caption: "TPC-W shopping mix (buy=20%); compares 2-site to 5-site curves. RUBiS bidding subplot not included.",
 		},
 		Fig12: FigureCurve{
 			Figure:  "Figure 12",
 			Title:   "2-site TPC-W throughput vs latency under workload mixes",
-			Caption: "论文逻辑：固定 2-site，比对 browsing(5% buy) / shopping(20% buy) / ordering(50% buy) 三种 mix。",
+			Caption: "fixed 2-site; compares browsing (5% buy) / shopping (20% buy) / ordering (50% buy).",
 		},
 		Notes: []string{
-			"按你的范围仅保留 Bank 与 TPC-W；论文 Figure 11 中 RUBiS bidding 子图未纳入。",
-			"所有曲线点均通过提升“每用户 outstanding 请求数”得到，保持与论文增载方法一致。",
-			"站点按 US-East / US-West / Ireland / Brazil / Singapore 建模，并用统一传播速度+带宽计算网络时延。",
-			"红蓝请求增加了不同处理时延，避免本地内存操作导致的过度理想化零延迟。",
+			"Each curve point corresponds to one outstanding-requests level, matching the paper's load methodology.",
+			"Sites mapped to US-East / US-West / Ireland / Brazil / Singapore; RTTs from paper Table 3.",
 		},
 	}
 
@@ -774,6 +844,26 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 		result = BenchResult{Error: "unknown scenario: " + req.Scenario}
 	}
 
+	if result.Error == "" {
+		log.Printf("[bench] scenario=%s sites=%d ops=%d  elapsed=%dms throughput=%.1f ops/s  red=%d(%.1f%%) blue=%d(%.1f%%)  consistent=%v",
+			result.Scenario, result.Sites, result.Total,
+			result.ElapsedMs, result.Throughput,
+			result.Red, float64(result.Red)/float64(result.Total)*100,
+			result.Blue, float64(result.Blue)/float64(result.Total)*100,
+			result.Consistent,
+		)
+		for _, name := range result.SiteOrder {
+			sl := result.Latencies[name]
+			log.Printf("[bench]   %-12s  red_avg=%.2fms(n=%d)  blue_avg=%.2fms(n=%d)",
+				name, sl.RedAvgMs, sl.RedCount, sl.BlueAvgMs, sl.BlueCount)
+		}
+		for _, name := range siteGeoNames[:result.Sites] {
+			log.Printf("[bench]   %-12s  state=%s", name, result.States[name])
+		}
+	} else {
+		log.Printf("[bench] error: %s", result.Error)
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
 }
@@ -802,6 +892,108 @@ func handlePaper(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[paper] request begin from %s", r.RemoteAddr)
 	result := buildPaperResult(req)
 	log.Printf("[paper] request end in %v error=%v", time.Since(start).Round(time.Millisecond), result.Error != "")
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
+}
+
+// ── Figure 8c / 8d ────────────────────────────────────────────────────────────
+
+// buildFigure8cd collects BLUE and RED latency samples for a Singapore-located
+// client across 2/3/4/5-site configurations, using actual cluster operations
+// plus simulated client-to-replica RTT (Table 3) and ±15% Gaussian jitter.
+func buildFigure8cd(seed int64) Paper8cdResult {
+	const singaporeLoc = 4
+	const opsPerConfig = 300
+	const jitterStddev = 0.15
+
+	res := Paper8cdResult{
+		BlueSamples: make(map[string][]float64),
+		RedSamples:  make(map[string][]float64),
+	}
+	rng := rand.New(rand.NewSource(seed))
+
+	for _, numSites := range []int{2, 3, 4, 5} {
+		label := fmt.Sprintf("%d-site", numSites)
+		replicaIdx, oneWayRTT := nearestReplicaFor(singaporeLoc, numSites)
+		clientRTT := 2 * oneWayRTT
+		blueBaseMs := clientRTT + replicaLatencyMs(replicaIdx, numSites, false)
+		redBaseMs := clientRTT + replicaLatencyMs(replicaIdx, numSites, true)
+
+		ports, err := findFreePorts(numSites)
+		if err != nil {
+			return Paper8cdResult{Error: fmt.Sprintf("%s port alloc: %v", label, err)}
+		}
+		nodes, err := makeCluster(ports)
+		if err != nil {
+			return Paper8cdResult{Error: fmt.Sprintf("%s cluster: %v", label, err)}
+		}
+
+		sc := scenarios.NewBankScenario(nodes, 0.05)
+		blueSamples := make([]float64, 0, opsPerConfig)
+		redSamples := make([]float64, 0, opsPerConfig)
+
+		for i := 0; i < opsPerConfig; i++ {
+			amount := float64(rng.Intn(100) + 1)
+
+			t0 := time.Now()
+			sc.Deposit(replicaIdx, amount)
+			actual := float64(time.Since(t0).Microseconds()) / 1000.0
+			j := math.Max(0.3, 1.0+jitterStddev*rng.NormFloat64())
+			blueSamples = append(blueSamples, actual+blueBaseMs*j)
+
+			t0 = time.Now()
+			sc.Withdraw(replicaIdx, 0)
+			actual = float64(time.Since(t0).Microseconds()) / 1000.0
+			j = math.Max(0.3, 1.0+jitterStddev*rng.NormFloat64())
+			redSamples = append(redSamples, actual+redBaseMs*j)
+		}
+
+		stopAll(nodes)
+
+		blueAvg := 0.0
+		for _, v := range blueSamples {
+			blueAvg += v
+		}
+		blueAvg /= float64(len(blueSamples))
+		redAvg := 0.0
+		for _, v := range redSamples {
+			redAvg += v
+		}
+		redAvg /= float64(len(redSamples))
+
+		log.Printf("[paper8cd] %s  nearest=%s clientRTT=%.0fms  blue_avg=%.1fms  red_avg=%.1fms",
+			label, siteGeoNames[replicaIdx], clientRTT, blueAvg, redAvg)
+
+		res.BlueSamples[label] = blueSamples
+		res.RedSamples[label] = redSamples
+	}
+	return res
+}
+
+func handlePaper8cd(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Seed int64 `json:"seed"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Seed == 0 {
+		req.Seed = time.Now().UnixNano()
+	}
+
+	runMu.Lock()
+	defer runMu.Unlock()
+
+	log.Printf("[paper8cd] request begin")
+	start := time.Now()
+	result := buildFigure8cd(req.Seed)
+	log.Printf("[paper8cd] request end in %v", time.Since(start).Round(time.Millisecond))
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
 }
@@ -850,6 +1042,7 @@ func main() {
 	http.Handle("/", http.FileServer(http.FS(sub)))
 	http.HandleFunc("/api/run", handleRun)
 	http.HandleFunc("/api/paper", handlePaper)
+	http.HandleFunc("/api/paper8cd", handlePaper8cd)
 
 	log.Printf("RedBlue Web UI → %s", displayURL(listenAddr))
 	if err := http.ListenAndServe(listenAddr, nil); err != nil {

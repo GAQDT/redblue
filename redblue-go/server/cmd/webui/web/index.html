@@ -99,7 +99,6 @@
 
     <div>
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
-            <span style="font-size:22px;">🔴🔵</span>
             <h1>RedBlue 一致性 Benchmark</h1>
         </div>
         <div class="tabs">
@@ -110,7 +109,7 @@
 
     <!-- Parameter card -->
     <div class="param-card">
-        <h2>📐 参数配置</h2>
+        <h2>参数配置</h2>
 
         <!-- Common -->
         <div class="param-row">
@@ -195,10 +194,14 @@
         </div>
 
         <button class="btn-run" id="btn-run" onclick="runBenchmark()">
-            ▶ 运行 Benchmark
+            运行论文图 8a / 8b（各地理站点延迟）
         </button>
-        <button class="btn-paper" id="btn-paper" onclick="runPaperFigures()">
-            📄 运行论文图 9 / 11 / 12 曲线
+        <button class="btn-paper" id="btn-paper8cd" onclick="runFigure8cd()" style="margin-top:8px;">
+            运行论文图 8c / 8d（Singapore 用户延迟 CDF）
+        </button>
+        <div id="fig8cd-status" class="paper-note" style="margin-top:4px;"></div>
+        <button class="btn-paper" id="btn-paper" onclick="runPaperFigures()" style="margin-top:8px;">
+            运行论文图 9 / 11 / 12 曲线
         </button>
         <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:#555;">
             <input type="checkbox" id="paper-full">
@@ -218,12 +221,11 @@
 
 <!-- ══════════════════════════ RIGHT: Results ════════════════════════════════ -->
 <div class="right-panel">
-    <h1>📊 运行结果</h1>
+    <h1>运行结果</h1>
 
     <!-- Placeholder -->
     <div id="placeholder" class="placeholder">
-        <div class="icon">📈</div>
-        <p>配置参数后点击"运行 Benchmark"</p>
+        <p>配置参数后点击上方按钮运行实验</p>
     </div>
 
     <div id="results" style="display:none;">
@@ -267,21 +269,18 @@
                         <span class="rb-label">BLUE（异步最终一致）</span>
                         <span id="lbl-blue" class="rb-value blue-text">—</span>
                     </div>
-                    <div id="badge-ok"  class="badge badge-ok"  style="display:none;">✓ 所有副本状态一致</div>
-                    <div id="badge-div" class="badge badge-err" style="display:none;">✗ 副本状态不一致</div>
+                    <div id="badge-ok"  class="badge badge-ok"  style="display:none;">所有副本状态一致</div>
+                    <div id="badge-div" class="badge badge-err" style="display:none;">副本状态不一致</div>
                 </div>
             </div>
         </div>
 
-        <!-- Per-site latency chart (Figure 8 style) -->
+        <!-- Per-site latency chart -->
         <div class="latency-section">
-            <h2>各站点 RED / BLUE 平均延迟 (ms)</h2>
+            <h2>各地理站点 RED / BLUE 平均延迟 (ms)</h2>
             <div class="latency-chart-wrap">
                 <canvas id="lat-chart"></canvas>
             </div>
-            <p style="font-size:12px;color:#95a5a6;margin:8px 0 0;text-align:right;">
-                RED 操作因同步屏障延迟明显高于 BLUE 异步操作
-            </p>
         </div>
 
         <!-- Per-site final states -->
@@ -290,6 +289,24 @@
             <div id="states-body"></div>
         </div>
 
+    </div>
+
+    <!-- Figure 8c / 8d results -->
+    <div id="fig8cd-results" style="display:none;">
+        <div class="states-section">
+            <h2>论文图 8c（Singapore BLUE 延迟 CDF，副本数 2~5）</h2>
+            <div class="paper-chart-wrap">
+                <canvas id="fig8c-chart"></canvas>
+            </div>
+            <p class="paper-note">X 轴：延迟（ms，对数刻度）；Y 轴：累积概率。</p>
+        </div>
+        <div class="states-section">
+            <h2>论文图 8d（Singapore RED 延迟 CDF，副本数 2~5）</h2>
+            <div class="paper-chart-wrap">
+                <canvas id="fig8d-chart"></canvas>
+            </div>
+            <p class="paper-note">X 轴：延迟（ms，对数刻度）；Y 轴：累积概率。</p>
+        </div>
     </div>
 
     <div id="paper-results" style="display:none;">
@@ -325,6 +342,8 @@
     let fig9Chart = null;
     let fig11Chart = null;
     let fig12Chart = null;
+    let fig8cChart = null;
+    let fig8dChart = null;
 
     // ── Slider helpers ────────────────────────────────────────────────────────
     function sync(id, val) {
@@ -392,7 +411,7 @@
             document.getElementById('results').style.display = '';
         } finally {
             btn.disabled = false;
-            btn.innerHTML = '▶ 运行 Benchmark';
+            btn.innerHTML = '运行论文图 8a / 8b（各地理站点延迟）';
         }
     }
 
@@ -447,7 +466,7 @@
         } finally {
             clearInterval(tick);
             btn.disabled = false;
-            btn.innerHTML = '📄 运行论文图 9 / 11 / 12 曲线';
+            btn.innerHTML = '运行论文图 9 / 11 / 12 曲线';
         }
     }
 
@@ -540,7 +559,9 @@
 
         // Latency bar chart (Figure 8 style)
         if (d.latencies && Object.keys(d.latencies).length > 0) {
-            const sites = Object.keys(d.latencies).sort();
+            const sites = (d.site_order && d.site_order.length > 0)
+                ? d.site_order
+                : Object.keys(d.latencies).sort();
             const redData  = sites.map(s => parseFloat(d.latencies[s].red_avg_ms.toFixed(3)));
             const blueData = sites.map(s => parseFloat(d.latencies[s].blue_avg_ms.toFixed(3)));
             if (latChart) latChart.destroy();
@@ -606,7 +627,10 @@
         // Per-site states
         const body = document.getElementById('states-body');
         body.innerHTML = '';
-        Object.keys(d.states).sort().forEach(site => {
+        const stateOrder = (d.site_order && d.site_order.length > 0)
+            ? d.site_order.filter(s => d.states[s] !== undefined)
+            : Object.keys(d.states).sort();
+        stateOrder.forEach(site => {
             const row = document.createElement('div');
             row.className = 'state-row log-entry log-blue';
             row.innerHTML =
@@ -621,6 +645,98 @@
     }
     function esc(s) {
         return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    // ── Figure 8c / 8d ────────────────────────────────────────────────────────
+
+    function computeCDF(samples) {
+        const sorted = [...samples].sort((a, b) => a - b);
+        const n = sorted.length;
+        return sorted.map((x, i) => ({ x, y: (i + 1) / n }));
+    }
+
+    function renderCDFChart(canvasId, samplesMap, title, color8) {
+        const lineColors = ['#e74c3c', '#3498db', '#2ecc71', '#9b59b6'];
+        const labels = ['2-site', '3-site', '4-site', '5-site'];
+        const datasets = labels.map((label, i) => {
+            const pts = computeCDF(samplesMap[label] || []);
+            return {
+                label,
+                data: pts,
+                borderColor: lineColors[i],
+                backgroundColor: 'transparent',
+                pointRadius: 0,
+                borderWidth: 2,
+                tension: 0.1,
+            };
+        });
+
+        const existingChart = canvasId === 'fig8c-chart' ? fig8cChart : fig8dChart;
+        if (existingChart) existingChart.destroy();
+
+        const chart = new Chart(document.getElementById(canvasId).getContext('2d'), {
+            type: 'line',
+            data: { datasets },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                parsing: false,
+                plugins: {
+                    legend: { position: 'top', labels: { color: '#2c3e50', font: { family: 'Segoe UI', size: 12 } } },
+                    tooltip: {
+                        callbacks: {
+                            label: ctx => ` ${ctx.dataset.label}: latency=${ctx.parsed.x.toFixed(1)}ms  P=${(ctx.parsed.y * 100).toFixed(1)}%`,
+                        },
+                    },
+                },
+                scales: {
+                    x: {
+                        type: 'logarithmic',
+                        title: { display: true, text: '延迟 (ms，对数刻度)', color: '#7f8c8d', font: { size: 12 } },
+                        ticks: { color: '#555', font: { family: 'Segoe UI' }, callback: v => v + 'ms' },
+                        grid: { color: '#f0f0f0' },
+                    },
+                    y: {
+                        min: 0, max: 1,
+                        title: { display: true, text: '累积概率', color: '#7f8c8d', font: { size: 12 } },
+                        ticks: { color: '#555', font: { family: 'Segoe UI' }, callback: v => (v * 100).toFixed(0) + '%' },
+                        grid: { color: '#f0f0f0' },
+                    },
+                },
+            },
+        });
+
+        if (canvasId === 'fig8c-chart') fig8cChart = chart;
+        else fig8dChart = chart;
+    }
+
+    async function runFigure8cd() {
+        const btn = document.getElementById('btn-paper8cd');
+        const status = document.getElementById('fig8cd-status');
+        btn.disabled = true;
+        status.textContent = '正在运行（4 种副本配置，各 300 ops）…';
+
+        try {
+            const resp = await fetch('/api/paper8cd', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ seed: 0 }),
+            });
+            const d = await resp.json();
+            if (d.error) {
+                status.textContent = '错误：' + d.error;
+                return;
+            }
+
+            document.getElementById('fig8cd-results').style.display = '';
+            renderCDFChart('fig8c-chart', d.blue_samples, 'Figure 8c BLUE CDF');
+            renderCDFChart('fig8d-chart', d.red_samples,  'Figure 8d RED CDF');
+            status.textContent = '完成';
+        } catch (e) {
+            status.textContent = '请求失败：' + e;
+        } finally {
+            btn.disabled = false;
+        }
     }
 </script>
 </body>

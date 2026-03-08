@@ -167,9 +167,9 @@ Benchmark 各子命令会在本机启动内部 TCP 集群，默认使用以下�
   Elapsed   : 780ms
   Throughput: 12825 ops/sec
   Final states:
-    site-1      : {balance:...}
-    site-2      : {balance:...}
-    site-3      : {balance:...}
+    US-East     : {balance:...}
+    US-West     : {balance:...}
+    Ireland     : {balance:...}
   Replicas  : [OK] consistent
 --------------------------------------------------------
 ```
@@ -210,7 +210,7 @@ cd server && go run ./cmd/webui --addr :9000
    | 库存阈值 Threshold | TPC-W | 低于此值触发补货 |
    | 补货量 Restock | TPC-W | 补货时增加的库存量 |
 
-3. **点击"▶ 运行 Benchmark"**：后端启动真实 Go 节点集群，完成所有操作后返回结果。
+3. **点击”运行论文图 8a / 8b（各地理站点延迟）”**：后端启动真实 Go 节点集群，完成所有操作后返回结果。
 
 **展示指标（右侧结果面板）：**
 
@@ -218,25 +218,108 @@ cd server && go run ./cmd/webui --addr :9000
 |----------|----------|
 | **概要统计卡片** | 总操作数 / 吞吐量（ops/sec）/ 总耗时（ms） |
 | **RED/BLUE 分布** | 环形图 + 各色计数；RED 为同步全局序列化操作，BLUE 为异步最终一致操作 |
-| **副本一致性徽章** | `✓ 所有副本状态一致` 或 `✗ 副本状态不一致`，直接验证协议正确性 |
-| **各站点延迟柱状图** | 每个站点并排显示 RED / BLUE 平均延迟（ms）；RED 因同步屏障明显高于 BLUE；悬停任意列即弹出精确数值 |
-| **各副本最终状态** | 所有节点的键值状态（如 `{balance: 1234.56}` 或 `{stock: 87.00}`），用等宽字体对比差异 |
+| **副本一致性徽章** | 所有副本状态一致 / 副本状态不一致，直接验证协议正确性 |
+| **各站点延迟柱状图** | 5 个地理位置客户端各自的 RED / BLUE 平均延迟（ms）；悬停任意列即弹出精确数值 |
+| **各副本最终状态** | 实际运行副本的键值状态（如 `{balance: 1234.56}` 或 `{stock: 87.00}`），用等宽字体对比差异 |
 
 > **提示**：可多次点击运行，每次使用随机种子，结果区域自动刷新。
 
-#### 5.1 论文图 9 / 11 / 12 复现实验（Bank + TPC-W）
+#### 5.1 论文图 8a / 8b 复现（各地理站点延迟 vs 副本数）
 
-Web UI 左侧新增按钮：`📄 运行论文图 9 / 11 / 12 曲线`。  
+“运行论文图 8a / 8b” 按钮即对应论文 Figure 8 前两个子图：
+
+- **Figure 8a（Bank）/ 8b（TPC-W）**：X 轴为副本站点数（2–5），Y 轴为各地理位置客户端的平均延迟。在 Web UI 中调节 **Sites 滑块**，每次运行对应论文 X 轴上的一个数据点。
+
+**5 个固定地理客户端位置（无论副本数多少始终全部显示）：**
+
+| 序号 | 客户端位置 | 对应论文站点 |
+|:---:|-----------|------------|
+| 0 | US-East | Site 1（同时也是副本） |
+| 1 | US-West | Site 2 |
+| 2 | Ireland | Site 3 |
+| 3 | Brazil | Site 4 |
+| 4 | Singapore | Site 5 |
+
+副本站点按上表顺序依次增加（2-site = US-East + US-West，3-site 再加 Ireland，以此类推）。
+
+**延迟模型（基于论文 Table 3）：**
+
+```
+端到端延迟 = 2 × client→最近副本单向RTT + 副本侧处理延迟
+```
+
+- 客户端连接最近的副本（最小 RTT），若客户端本地有副本则 RTT = 0；
+- 副本侧 BLUE 延迟固定 5ms（本地提交）；
+- 副本侧 RED 延迟 = 10ms + 该副本到所有其他副本中最大单向 RTT（同步屏障等待）；
+- 延迟直接叠加至记录值，不使用 `time.Sleep`，benchmark 以全速运行。
+
+论文 Table 3 站点间 RTT 矩阵（单位 ms）：
+
+|          | US-East | US-West | Ireland | Brazil | Singapore |
+|----------|:-------:|:-------:|:-------:|:------:|:---------:|
+| US-East  | 0       | 80      | 87      | 118    | 253       |
+| US-West  | 80      | 0       | 149     | 173    | 168       |
+| Ireland  | 87      | 149     | 0       | 176    | 229       |
+| Brazil   | 118     | 173     | 176     | 0      | 352       |
+| Singapore| 253     | 168     | 229     | 352    | 0         |
+
+#### 5.2 论文图 8c / 8d 复现实验（Singapore 用户延迟 CDF）
+
+Web UI 左侧新增按钮：`运行论文图 8c / 8d（Singapore 用户延迟 CDF）`。
+点击后输出两张 **延迟累积分布函数（CDF）** 图，对应论文 Figure 8 的后两个子图：
+
+- **Figure 8c**：Singapore 用户的 **BLUE** 操作延迟 CDF，X 轴为延迟（ms，对数刻度），Y 轴为累积概率。
+- **Figure 8d**：Singapore 用户的 **RED** 操作延迟 CDF，同轴配置，X 轴延伸至更高延迟。
+
+每张图包含 4 条曲线，分别对应副本站点数为 2/3/4/5 的配置。
+
+**实验方法：**
+
+- 客户端位置固定为 Singapore，副本站点按 Table 3 顺序依次增加（US-East → US-West → Ireland → Brazil → Singapore）；
+- 每种配置真实启动 Go 节点集群，执行 300 次 Bank 场景操作；
+- 端到端延迟 = 实际协议耗时 + 模拟客户端往返 RTT（基于论文 Table 3）+ ±15% 高斯抖动；
+- 前端将样本排序后直接计算 CDF 并渲染。
+
+**各配置下 Singapore 用户的预期延迟（Table 3 推算）：**
+
+| 副本数 | Singapore 最近副本 | 客户端往返 RTT | BLUE 基础延迟 | RED 基础延迟 |
+|:---:|---|:---:|:---:|:---:|
+| 2-site | US-West（168ms） | 336ms | ~341ms | ~426ms |
+| 3-site | US-West（168ms） | 336ms | ~341ms | ~495ms |
+| 4-site | US-West（168ms） | 336ms | ~341ms | ~519ms |
+| 5-site | Singapore（0ms） | 0ms | **~5ms** | **~362ms** |
+
+后端终端打印每种配置的平均延迟，格式如下：
+
+```
+[paper8cd] 2-site  nearest=US-West clientRTT=336ms  blue_avg=341.2ms  red_avg=426.8ms
+[paper8cd] 5-site  nearest=Singapore clientRTT=0ms   blue_avg=5.1ms    red_avg=362.4ms
+```
+
+**与论文原图的差异及原因：**
+
+论文 Figure 8d（RED CDF）在 2~4-site 配置下呈现明显的**多峰（multi-modal）分布**——部分请求延迟极短，另一些高达数秒。本实现无法复现这一分布，原因如下：
+
+论文采用的 RED 协调机制是 **Token-passing 环形（Ring-based token）**：任意时刻全局只有一个站点持有 token，持有者才能执行 RED 操作；其他站点需等待 token 沿环传递到来。当 Singapore 不在副本集合中时，最近副本（US-West）不一定持有 token，可能需要等 token 绕环一圈（最长数秒），导致延迟分布出现两个峰值：
+
+- **快速峰**：US-West 恰好持有 token，立即执行；
+- **慢速峰**：US-West 等待 token 到来，延迟为 token 环绕时间（可达 4+ 秒）。
+
+本项目实现的 RED 协调机制是 **全局同步屏障（Global barrier）**：发起节点向所有 peer 依次发送 `flush_barrier` 和 `apply_red` 并等待确认，延迟仅由网络 RTT 决定，不存在 token 等待时间。因此每次 RED 操作的延迟是确定性的（仅有 ±15% 高斯抖动），CDF 呈平滑的 S 形单峰曲线，无法出现多峰现象。
+
+#### 5.3 论文图 9 / 11 / 12 复现实验（Throughput vs Latency）
+
+Web UI 左侧新增按钮：`运行论文图 9 / 11 / 12 曲线`。
 点击后会输出三张 **Throughput vs Latency** 曲线图，实验方法与论文一致：
 
 - 通过提高每用户 `outstanding requests`（并发在途请求数）来增加 offered load；
-- 每个曲线点对应一个 outstanding 值；
+- 每个曲线点对应一个 outstanding 值（默认：2 / 4 / 8 / 12）；
 - 横轴为吞吐（request/s），纵轴为平均延迟（ms）。
 
-为避免浏览器看起来“卡住”，按钮默认使用快速调试模式（较少曲线点）。  
-若需更接近完整曲线，可勾选“严格模式（更慢，更多曲线点）”。
+为避免浏览器看起来"卡住"，按钮默认使用快速调试模式（2 / 4 两个曲线点）。
+若需更接近完整曲线，可勾选"严格模式（更慢，更多曲线点）"。
 
-后端会在终端打印阶段日志（每条曲线、每个 outstanding 的耗时与结果），便于排查：
+后端会在终端打印阶段日志：
 
 - `[paper] request begin ...`
 - `[paper] figure9/11/12 ... done in ...`
@@ -245,14 +328,15 @@ Web UI 左侧新增按钮：`📄 运行论文图 9 / 11 / 12 曲线`。
 映射关系（按本项目仅含 Bank/TPC-W 的范围）：
 
 - **Figure 9（Bank 微基准）**：固定 2-site，对比 `100Blue/0Red`、`70Blue/30Red`、`0Blue/100Red` 三条曲线。
-- **Figure 11（TPC-W 子图）**：使用 TPC-W `shopping mix`（buy=20%），对比 `2-site` 到 `5-site` 曲线。  
+- **Figure 11（TPC-W 子图）**：使用 TPC-W `shopping mix`（buy=20%），对比 `2-site` 到 `5-site` 曲线。
   说明：论文中的 `1-site original` 与本项目实现不等价，故不纳入；论文 Figure 11 另一半 RUBiS bidding 也不在本仓库范围内。
 - **Figure 12（TPC-W mixes）**：固定 2-site，对比 `browsing (5% buy)`、`shopping (20% buy)`、`ordering (50% buy)` 三条曲线。
 
-论文曲线模式还包含以下建模（用于避免本地 loopback 的“过于理想化”结果）：
+延迟建模说明（用于避免本地 loopback 的"过于理想化"结果）：
 
-- 站点映射为 `US-East / US-West / Ireland / Brazil / Singapore`，按地理距离 + 统一传播速度 + 统一链路带宽估算网络时延。
-- RED / BLUE 请求设置不同处理时延（RED 更高），用于近似不同请求类型的开销差异。
+- 站点映射为 `US-East / US-West / Ireland / Brazil / Singapore`，根据统一传播速度与链路带宽估算网络时延。
+- RED / BLUE 请求设置不同处理时延（RED 更高），近似不同请求类型的开销差异。
+- 延迟通过 `GetOperationLatencyMs` 函数计算，包含队列因子（outstanding 越高、延迟越大），不使用 `time.Sleep`。
 
 ---
 
