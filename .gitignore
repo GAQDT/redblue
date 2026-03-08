@@ -20,6 +20,9 @@ build/
 redblue-go/data/bank/*.dat
 redblue-go/data/tpcw/*.dat
 
+# ── Claude Code ───────────────────────────────────────────────────────────────
+.claude/
+
 # ── OS / Editor ───────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
