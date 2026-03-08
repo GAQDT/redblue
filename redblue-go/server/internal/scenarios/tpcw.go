@@ -75,8 +75,17 @@ func (t *TpcwScenario) DoCart(idx int, qty float64) {
 
 // DoBuyConfirm decides red vs blue based on current local stock.
 func (t *TpcwScenario) DoBuyConfirm(idx int) core.Color {
-	n := t.Nodes[idx]
 	qty := t.carts[idx]
+	color := t.DoBuyConfirmWithQty(idx, qty)
+	t.carts[idx] = 0
+	return color
+}
+
+// DoBuyConfirmWithQty applies buy-confirm logic with an explicit qty.
+// This is useful for benchmark workloads where each virtual user has an
+// independent request stream (without shared cart state).
+func (t *TpcwScenario) DoBuyConfirmWithQty(idx int, qty float64) core.Color {
+	n := t.Nodes[idx]
 	stock := n.GetState()["stock"].(float64)
 
 	if qty <= 0 {
@@ -99,7 +108,6 @@ func (t *TpcwScenario) DoBuyConfirm(idx int) core.Color {
 				stock, qty, projected, t.Threshold),
 			fmt.Sprintf("doBuyConfirmDecre'(qty=%g)", qty), core.Red)
 		n.ApplyRed(shadow)
-		t.carts[idx] = 0
 		return core.Red
 	}
 
@@ -116,7 +124,6 @@ func (t *TpcwScenario) DoBuyConfirm(idx int) core.Color {
 				projected, t.Threshold, t.Restock, qty, net),
 			fmt.Sprintf("doBuyConfirmIncre'(delta=+%g)", net), core.Blue)
 		n.ApplyBlue(shadow)
-		t.carts[idx] = 0
 		return core.Blue
 	}
 
@@ -131,6 +138,13 @@ func (t *TpcwScenario) DoBuyConfirm(idx int) core.Color {
 		"doBuyConfirmFail'()", core.Blue)
 	n.ApplyBlue(shadow)
 	return core.Blue
+}
+
+// ReadOnly models a read-only interaction with no shared-state side effects.
+func (t *TpcwScenario) ReadOnly(idx int) {
+	n := t.Nodes[idx]
+	n.AddLog(n.ID, "readOnly()", "read-only interaction; no replicated shadow op",
+		"readOnly'()", core.Blue)
 }
 
 // ── Demo script ───────────────────────────────────────────────────────────────

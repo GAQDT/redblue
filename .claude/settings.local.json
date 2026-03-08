@@ -1,7 +1,8 @@
 {
   "permissions": {
     "allow": [
-      "Bash(pdftotext /home/wyz/redblue/ads-redblue.pdf -)"
+      "Bash(pdftotext /home/wyz/redblue/ads-redblue.pdf -)",
+      "Bash(go build -o ./bin/webui ./cmd/webui)"
     ]
   }
 }

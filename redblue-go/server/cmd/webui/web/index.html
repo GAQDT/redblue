@@ -34,6 +34,9 @@
         .btn-run { width: 100%; padding: 13px; background-color: #27ae60; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 15px; font-weight: bold; transition: opacity 0.2s; margin-top: 4px; }
         .btn-run:hover:not(:disabled) { opacity: 0.85; }
         .btn-run:disabled { background-color: #bdc3c7 !important; cursor: not-allowed; }
+        .btn-paper { width: 100%; padding: 11px; background-color: #2c3e50; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: bold; transition: opacity 0.2s; margin-top: 8px; }
+        .btn-paper:hover:not(:disabled) { opacity: 0.88; }
+        .btn-paper:disabled { background-color: #bdc3c7 !important; cursor: not-allowed; }
 
         /* ── Info box ── */
         .info-box { background: #fff; padding: 14px 16px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.08); font-size: 13px; line-height: 1.6; color: #555; border-left: 4px solid #3498db; }
@@ -81,6 +84,8 @@
         /* ── Latency section ── */
         .latency-section { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
         .latency-chart-wrap { position: relative; height: 220px; }
+        .paper-chart-wrap { position: relative; height: 280px; }
+        .paper-note { font-size: 12px; color: #7f8c8d; margin: 4px 0; }
 
         /* ── Log-style entry (reused from demo_1) ── */
         .log-entry { margin-bottom: 10px; padding: 10px 12px; border-left: 4px solid #ddd; background: #fdfdfd; font-size: 13px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); animation: fadeIn 0.3s ease-in-out; border-radius: 0 4px 4px 0; }
@@ -192,6 +197,14 @@
         <button class="btn-run" id="btn-run" onclick="runBenchmark()">
             ▶ 运行 Benchmark
         </button>
+        <button class="btn-paper" id="btn-paper" onclick="runPaperFigures()">
+            📄 运行论文图 9 / 11 / 12 曲线
+        </button>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:#555;">
+            <input type="checkbox" id="paper-full">
+            严格模式（更慢，更多曲线点）
+        </label>
+        <div id="paper-status" class="paper-note" style="margin-top:6px;"></div>
     </div>
 
     <!-- Info box -->
@@ -278,12 +291,40 @@
         </div>
 
     </div>
+
+    <div id="paper-results" style="display:none;">
+        <div class="states-section">
+            <h2>论文图 9（2-site，RED/BLUE mix）</h2>
+            <div class="paper-chart-wrap">
+                <canvas id="paper-fig9"></canvas>
+            </div>
+            <p id="paper-cap-9" class="paper-note"></p>
+        </div>
+        <div class="states-section">
+            <h2>论文图 11（TPC-W shopping mix，2~5-site）</h2>
+            <div class="paper-chart-wrap">
+                <canvas id="paper-fig11"></canvas>
+            </div>
+            <p id="paper-cap-11" class="paper-note"></p>
+        </div>
+        <div class="states-section">
+            <h2>论文图 12（TPC-W mixes，2-site）</h2>
+            <div class="paper-chart-wrap">
+                <canvas id="paper-fig12"></canvas>
+            </div>
+            <p id="paper-cap-12" class="paper-note"></p>
+            <div id="paper-notes" class="paper-note"></div>
+        </div>
+    </div>
 </div>
 
 <script>
     let currentTab = 'bank';
     let chart = null;
     let latChart = null;
+    let fig9Chart = null;
+    let fig11Chart = null;
+    let fig12Chart = null;
 
     // ── Slider helpers ────────────────────────────────────────────────────────
     function sync(id, val) {
@@ -315,6 +356,7 @@
         btn.innerHTML = '<span class="spinner"></span> 运行中…';
         document.getElementById('placeholder').style.display = 'none';
         document.getElementById('results').style.display = 'none';
+        document.getElementById('paper-results').style.display = 'none';
         document.getElementById('err-box').style.display = 'none';
 
         const req = {
@@ -352,6 +394,101 @@
             btn.disabled = false;
             btn.innerHTML = '▶ 运行 Benchmark';
         }
+    }
+
+    async function runPaperFigures() {
+        const btn = document.getElementById('btn-paper');
+        const status = document.getElementById('paper-status');
+        const fullMode = document.getElementById('paper-full').checked;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> 运行论文曲线…';
+        status.textContent = '后端计算中（阶段日志请看服务端终端输出）...';
+        document.getElementById('placeholder').style.display = 'none';
+        document.getElementById('results').style.display = 'none';
+        document.getElementById('paper-results').style.display = 'none';
+        document.getElementById('err-box').style.display = 'none';
+        const t0 = Date.now();
+        const tick = setInterval(() => {
+            status.textContent = `后端计算中（阶段日志请看服务端终端输出）... ${((Date.now() - t0) / 1000).toFixed(1)}s`;
+        }, 300);
+
+        try {
+            const resp = await fetch('/api/paper', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    seed: 0,
+                    quick: !fullMode,
+                }),
+            });
+            const data = await resp.json();
+            if (data.error) {
+                document.getElementById('err-msg').textContent = data.error;
+                document.getElementById('err-box').style.display = '';
+                document.getElementById('results').style.display = '';
+                status.textContent = '论文曲线生成失败，请检查服务端日志。';
+                return;
+            }
+            renderFigureCurve('paper-fig9', data.fig9, fig9Chart, c => fig9Chart = c);
+            renderFigureCurve('paper-fig11', data.fig11, fig11Chart, c => fig11Chart = c);
+            renderFigureCurve('paper-fig12', data.fig12, fig12Chart, c => fig12Chart = c);
+            document.getElementById('paper-cap-9').textContent = data.fig9.caption || '';
+            document.getElementById('paper-cap-11').textContent = data.fig11.caption || '';
+            document.getElementById('paper-cap-12').textContent = data.fig12.caption || '';
+            document.getElementById('paper-notes').innerHTML =
+                (data.notes || []).map(esc).map(n => `• ${n}`).join('<br>');
+            document.getElementById('paper-results').style.display = '';
+            status.textContent = `论文曲线生成完成，用时 ${((Date.now() - t0) / 1000).toFixed(1)}s`;
+        } catch (e) {
+            document.getElementById('err-msg').textContent = e.message;
+            document.getElementById('err-box').style.display = '';
+            document.getElementById('results').style.display = '';
+            status.textContent = '请求失败，请检查后端接口是否已启动。';
+        } finally {
+            clearInterval(tick);
+            btn.disabled = false;
+            btn.innerHTML = '📄 运行论文图 9 / 11 / 12 曲线';
+        }
+    }
+
+    function renderFigureCurve(canvasId, fig, currentChart, setChart) {
+        const palette = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#8e44ad', '#16a085'];
+        const datasets = (fig.lines || []).map((line, idx) => ({
+            label: line.label,
+            showLine: true,
+            tension: 0.15,
+            borderWidth: 2,
+            pointRadius: 3,
+            borderColor: palette[idx % palette.length],
+            backgroundColor: palette[idx % palette.length],
+            data: (line.points || []).map(p => ({ x: p.throughput, y: p.latency_ms, k: p.outstanding })),
+        }));
+        if (currentChart) currentChart.destroy();
+        const chart = new Chart(document.getElementById(canvasId).getContext('2d'), {
+            type: 'scatter',
+            data: { datasets },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'top' },
+                    tooltip: {
+                        callbacks: {
+                            title: items => items[0]?.dataset?.label || '',
+                            label: ctx => {
+                                const p = ctx.raw || {};
+                                return ` throughput=${Number(p.x || 0).toFixed(1)} req/s, latency=${Number(p.y || 0).toFixed(3)} ms, outstanding=${p.k}`;
+                            },
+                        },
+                    },
+                },
+                scales: {
+                    x: { title: { display: true, text: 'Throughput (request/s)' } },
+                    y: { title: { display: true, text: 'Latency (ms)' }, beginAtZero: true },
+                },
+            },
+        });
+        setChart(chart);
     }
 
     // ── Display results ───────────────────────────────────────────────────────

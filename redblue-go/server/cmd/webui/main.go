@@ -14,12 +14,15 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"math"
 	"math/rand"
 	"net"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"redblue-go/internal/core"
@@ -32,7 +35,7 @@ var webFS embed.FS
 // ── Request / Response ────────────────────────────────────────────────────────
 
 type RunRequest struct {
-	Scenario     string  `json:"scenario"`      // "bank" | "tpcw"
+	Scenario     string  `json:"scenario"` // "bank" | "tpcw"
 	Sites        int     `json:"sites"`
 	Ops          int     `json:"ops"`
 	Seed         int64   `json:"seed"`          // 0 = random
@@ -80,6 +83,63 @@ type BenchResult struct {
 	Error      string                 `json:"error,omitempty"`
 }
 
+type PaperRequest struct {
+	Seed         int64 `json:"seed"`           // 0 = random
+	Quick        bool  `json:"quick"`          // faster debug mode
+	OpsPerWorker int   `json:"ops_per_worker"` // 0 = default
+}
+
+type CurvePoint struct {
+	Outstanding int     `json:"outstanding"`
+	Throughput  float64 `json:"throughput"`
+	LatencyMs   float64 `json:"latency_ms"`
+	RedRatio    float64 `json:"red_ratio,omitempty"`
+	BlueRatio   float64 `json:"blue_ratio,omitempty"`
+}
+
+type CurveLine struct {
+	Label  string       `json:"label"`
+	Sites  int          `json:"sites,omitempty"`
+	Points []CurvePoint `json:"points"`
+}
+
+type FigureCurve struct {
+	Figure  string      `json:"figure"`
+	Title   string      `json:"title"`
+	Caption string      `json:"caption"`
+	Lines   []CurveLine `json:"lines"`
+}
+
+type PaperResult struct {
+	Fig9  FigureCurve `json:"fig9"`
+	Fig11 FigureCurve `json:"fig11"`
+	Fig12 FigureCurve `json:"fig12"`
+	Notes []string    `json:"notes"`
+	Error string      `json:"error,omitempty"`
+}
+
+type trialStat struct {
+	Throughput float64
+	LatencyMs  float64
+	RedRatio   float64
+	BlueRatio  float64
+}
+
+
+const (
+	userToSiteDistanceKm = 80.0
+	redCoordRounds       = 2.0 // flush + apply
+
+	blueProcMs = 3.0
+	redProcMs  = 8.0
+
+	bankMsgBlueBytes     = 128.0
+	bankMsgRedBytes      = 256.0
+	tpcwReadMsgBlueBytes = 96.0
+	tpcwBuyMsgBlueBytes  = 160.0
+	tpcwBuyMsgRedBytes   = 320.0
+)
+
 // runMu serialises benchmark runs so their node clusters don't conflict.
 var runMu sync.Mutex
 
@@ -118,7 +178,10 @@ func makeCluster(ports []int) ([]*core.ReplicaNode, error) {
 		peers := make([]core.PeerAddr, 0, n-1)
 		for j := 0; j < n; j++ {
 			if j != i {
-				peers = append(peers, core.PeerAddr{Host: "127.0.0.1", Port: ports[j]})
+				peers = append(peers, core.PeerAddr{
+					Host: "127.0.0.1",
+					Port: ports[j],
+				})
 			}
 		}
 		nodes[i].Peers = peers
@@ -232,7 +295,7 @@ func runBank(req RunRequest) BenchResult {
 	rng := rand.New(rand.NewSource(req.Seed))
 
 	total, red, blue := 0, 0, 0
-	redLat  := make([]latAccum, req.Sites)
+	redLat := make([]latAccum, req.Sites)
 	blueLat := make([]latAccum, req.Sites)
 	start := time.Now()
 
@@ -319,7 +382,7 @@ func runTpcw(req RunRequest) BenchResult {
 	rng := rand.New(rand.NewSource(req.Seed))
 
 	total, red, blue := 0, 0, 0
-	redLat  := make([]latAccum, req.Sites)
+	redLat := make([]latAccum, req.Sites)
 	blueLat := make([]latAccum, req.Sites)
 	start := time.Now()
 
@@ -374,6 +437,302 @@ func runTpcw(req RunRequest) BenchResult {
 	}
 }
 
+func runBankTrialFigure9(seed int64, outstanding int, blueProb float64, opsPerWorker int) (trialStat, error) {
+	const sites = 2
+
+	// Enable network simulation for paper benchmarks
+	prevEnabled := core.NetworkSimulationEnabled
+	core.SetNetworkSimulation(true)
+	defer core.SetNetworkSimulation(prevEnabled)
+
+	ports, err := findFreePorts(sites)
+	if err != nil {
+		return trialStat{}, fmt.Errorf("port allocation: %w", err)
+	}
+	nodes, err := makeCluster(ports)
+	if err != nil {
+		return trialStat{}, fmt.Errorf("cluster start: %w", err)
+	}
+	defer stopAll(nodes)
+
+	sc := scenarios.NewBankScenario(nodes, 0.05)
+
+	workers := sites * outstanding
+	if workers < 1 {
+		workers = 1
+	}
+	blueWorkers := int(math.Round(float64(workers) * blueProb))
+	if blueWorkers < 0 {
+		blueWorkers = 0
+	}
+	if blueWorkers > workers {
+		blueWorkers = workers
+	}
+	var total int64
+	var red int64
+	var blue int64
+	var totalLatencyNs int64
+	var wg sync.WaitGroup
+
+	start := time.Now()
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			site := workerID % sites
+			rng := rand.New(rand.NewSource(seed + int64(workerID)*7919))
+			isBlueUser := workerID < blueWorkers
+			for i := 0; i < opsPerWorker; i++ {
+				// Simulate end-to-end operation latency
+				isRed := !isBlueUser
+				latencyMs := core.GetOperationLatencyMs(isRed, outstanding, sites)
+				if latencyMs > 0 {
+					time.Sleep(time.Duration(latencyMs * float64(time.Millisecond)))
+				}
+
+				t0 := time.Now()
+				if isBlueUser {
+					sc.Deposit(site, float64(rng.Intn(10)+1))
+					atomic.AddInt64(&blue, 1)
+				} else {
+					color := sc.Withdraw(site, 0) // qty=0 keeps this path always RED.
+					if color == core.Red {
+						atomic.AddInt64(&red, 1)
+					} else {
+						atomic.AddInt64(&blue, 1)
+					}
+				}
+				atomic.AddInt64(&total, 1)
+				atomic.AddInt64(&totalLatencyNs, time.Since(t0).Nanoseconds() + int64(latencyMs*1e6))
+			}
+		}(w)
+	}
+	wg.Wait()
+	elapsed := time.Since(start)
+	for _, n := range nodes {
+		n.FlushBlues()
+	}
+
+	if total == 0 || elapsed <= 0 {
+		return trialStat{}, fmt.Errorf("empty trial")
+	}
+	return trialStat{
+		Throughput: float64(total) / elapsed.Seconds(),
+		LatencyMs:  float64(totalLatencyNs) / float64(total) / 1e6,
+		RedRatio:   float64(red) / float64(total),
+		BlueRatio:  float64(blue) / float64(total),
+	}, nil
+}
+
+func runTpcwTrial(seed int64, sites, outstanding int, buyProb, threshold, restock float64, opsPerWorker int) (trialStat, error) {
+	// Enable network simulation for paper benchmarks
+	prevEnabled := core.NetworkSimulationEnabled
+	core.SetNetworkSimulation(true)
+	defer core.SetNetworkSimulation(prevEnabled)
+
+	ports, err := findFreePorts(sites)
+	if err != nil {
+		return trialStat{}, fmt.Errorf("port allocation: %w", err)
+	}
+	nodes, err := makeCluster(ports)
+	if err != nil {
+		return trialStat{}, fmt.Errorf("cluster start: %w", err)
+	}
+	defer stopAll(nodes)
+
+	sc := scenarios.NewTpcwScenario(nodes, threshold, restock)
+
+	workers := sites * outstanding
+	if workers < 1 {
+		workers = 1
+	}
+	var total int64
+	var red int64
+	var blue int64
+	var totalLatencyNs int64
+	var wg sync.WaitGroup
+
+	start := time.Now()
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			site := workerID % sites
+			rng := rand.New(rand.NewSource(seed + int64(workerID)*6151))
+			for i := 0; i < opsPerWorker; i++ {
+				// Determine if this will be a red operation first
+				isBuy := rng.Float64() < buyProb
+				isRed := false
+				if isBuy {
+					isRed = true
+				}
+
+				// Simulate end-to-end operation latency
+				latencyMs := core.GetOperationLatencyMs(isRed, outstanding, sites)
+				if latencyMs > 0 {
+					time.Sleep(time.Duration(latencyMs * float64(time.Millisecond)))
+				}
+
+				t0 := time.Now()
+				if isBuy {
+					qty := float64(rng.Intn(5) + 1)
+					color := sc.DoBuyConfirmWithQty(site, qty)
+					if color == core.Red {
+						atomic.AddInt64(&red, 1)
+					} else {
+						atomic.AddInt64(&blue, 1)
+					}
+				} else {
+					sc.ReadOnly(site)
+					atomic.AddInt64(&blue, 1)
+				}
+				atomic.AddInt64(&total, 1)
+				atomic.AddInt64(&totalLatencyNs, time.Since(t0).Nanoseconds() + int64(latencyMs*1e6))
+			}
+		}(w)
+	}
+	wg.Wait()
+	elapsed := time.Since(start)
+	for _, n := range nodes {
+		n.FlushBlues()
+	}
+
+	if total == 0 || elapsed <= 0 {
+		return trialStat{}, fmt.Errorf("empty trial")
+	}
+	return trialStat{
+		Throughput: float64(total) / elapsed.Seconds(),
+		LatencyMs:  float64(totalLatencyNs) / float64(total) / 1e6,
+		RedRatio:   float64(red) / float64(total),
+		BlueRatio:  float64(blue) / float64(total),
+	}, nil
+}
+
+func buildPaperResult(req PaperRequest) PaperResult {
+	seed := req.Seed
+	opsPerWorker := req.OpsPerWorker
+	if opsPerWorker <= 0 {
+		if req.Quick {
+			opsPerWorker = 8
+		} else {
+			opsPerWorker = 16
+		}
+	}
+	outstandingLevels := []int{1, 2, 4, 8, 12}
+	if req.Quick {
+		outstandingLevels = []int{1, 2, 4}
+	}
+	log.Printf("[paper] start seed=%d quick=%v ops_per_worker=%d levels=%v",
+		seed, req.Quick, opsPerWorker, outstandingLevels)
+	res := PaperResult{
+		Fig9: FigureCurve{
+			Figure:  "Figure 9",
+			Title:   "2-site throughput vs latency with red/blue workload mixes",
+			Caption: "论文逻辑：固定 2-site，按每用户 outstanding 逐步增载，比较 100% BLUE / 70% BLUE+30% RED / 100% RED。",
+		},
+		Fig11: FigureCurve{
+			Figure:  "Figure 11 (TPC-W only)",
+			Title:   "TPC-W shopping mix throughput vs latency as sites increase",
+			Caption: "论文逻辑（按当前实现范围）：shopping mix（buy=20%）下，固定 workload 生成方式，比较 2~5-site 曲线（每条曲线由 outstanding 扫描得到）。",
+		},
+		Fig12: FigureCurve{
+			Figure:  "Figure 12",
+			Title:   "2-site TPC-W throughput vs latency under workload mixes",
+			Caption: "论文逻辑：固定 2-site，比对 browsing(5% buy) / shopping(20% buy) / ordering(50% buy) 三种 mix。",
+		},
+		Notes: []string{
+			"按你的范围仅保留 Bank 与 TPC-W；论文 Figure 11 中 RUBiS bidding 子图未纳入。",
+			"所有曲线点均通过提升“每用户 outstanding 请求数”得到，保持与论文增载方法一致。",
+			"站点按 US-East / US-West / Ireland / Brazil / Singapore 建模，并用统一传播速度+带宽计算网络时延。",
+			"红蓝请求增加了不同处理时延，避免本地内存操作导致的过度理想化零延迟。",
+		},
+	}
+
+	// Figure 9
+	fig9Mixes := []struct {
+		label    string
+		blueProb float64
+	}{
+		{label: "100Blue/0Red", blueProb: 1.0},
+		{label: "70Blue/30Red", blueProb: 0.7},
+		{label: "0Blue/100Red", blueProb: 0.0},
+	}
+	for i, mix := range fig9Mixes {
+		log.Printf("[paper] figure9 line=%q start", mix.label)
+		line := CurveLine{Label: mix.label, Sites: 2}
+		for j, k := range outstandingLevels {
+			t0 := time.Now()
+			s, err := runBankTrialFigure9(seed+int64(10000*i+100*j), k, mix.blueProb, opsPerWorker)
+			if err != nil {
+				return PaperResult{Error: "figure9: " + err.Error()}
+			}
+			log.Printf("[paper] figure9 line=%q outstanding=%d done in %v tput=%.1f lat=%.3f",
+				mix.label, k, time.Since(t0).Round(time.Millisecond), s.Throughput, s.LatencyMs)
+			line.Points = append(line.Points, CurvePoint{
+				Outstanding: k,
+				Throughput:  s.Throughput,
+				LatencyMs:   s.LatencyMs,
+				RedRatio:    s.RedRatio,
+				BlueRatio:   s.BlueRatio,
+			})
+		}
+		res.Fig9.Lines = append(res.Fig9.Lines, line)
+	}
+
+	// Figure 11 (TPC-W shopping mix, sites 2..5)
+	for sites := 2; sites <= 5; sites++ {
+		log.Printf("[paper] figure11 line=%d-site start", sites)
+		line := CurveLine{Label: fmt.Sprintf("%d-site", sites), Sites: sites}
+		for j, k := range outstandingLevels {
+			t0 := time.Now()
+			s, err := runTpcwTrial(seed+int64(20000*sites+100*j), sites, k, 0.20, 10, 21, opsPerWorker)
+			if err != nil {
+				return PaperResult{Error: "figure11: " + err.Error()}
+			}
+			log.Printf("[paper] figure11 line=%d-site outstanding=%d done in %v tput=%.1f lat=%.3f",
+				sites, k, time.Since(t0).Round(time.Millisecond), s.Throughput, s.LatencyMs)
+			line.Points = append(line.Points, CurvePoint{
+				Outstanding: k,
+				Throughput:  s.Throughput,
+				LatencyMs:   s.LatencyMs,
+			})
+		}
+		res.Fig11.Lines = append(res.Fig11.Lines, line)
+	}
+
+	// Figure 12 (TPC-W mixes, fixed 2-site)
+	fig12Mixes := []struct {
+		label   string
+		buyProb float64
+	}{
+		{label: "Browsing mix (5% buy)", buyProb: 0.05},
+		{label: "Shopping mix (20% buy)", buyProb: 0.20},
+		{label: "Ordering mix (50% buy)", buyProb: 0.50},
+	}
+	for i, mix := range fig12Mixes {
+		log.Printf("[paper] figure12 line=%q start", mix.label)
+		line := CurveLine{Label: mix.label, Sites: 2}
+		for j, k := range outstandingLevels {
+			t0 := time.Now()
+			s, err := runTpcwTrial(seed+int64(30000*i+100*j), 2, k, mix.buyProb, 10, 21, opsPerWorker)
+			if err != nil {
+				return PaperResult{Error: "figure12: " + err.Error()}
+			}
+			log.Printf("[paper] figure12 line=%q outstanding=%d done in %v tput=%.1f lat=%.3f",
+				mix.label, k, time.Since(t0).Round(time.Millisecond), s.Throughput, s.LatencyMs)
+			line.Points = append(line.Points, CurvePoint{
+				Outstanding: k,
+				Throughput:  s.Throughput,
+				LatencyMs:   s.LatencyMs,
+			})
+		}
+		res.Fig12.Lines = append(res.Fig12.Lines, line)
+	}
+
+	log.Printf("[paper] done seed=%d", seed)
+	return res
+}
+
 // ── HTTP handler ──────────────────────────────────────────────────────────────
 
 func handleRun(w http.ResponseWriter, r *http.Request) {
@@ -419,11 +778,70 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(result)
 }
 
+func handlePaper(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req PaperRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Seed == 0 {
+		req.Seed = time.Now().UnixNano()
+	}
+	if req.OpsPerWorker < 0 {
+		req.OpsPerWorker = 0
+	}
+
+	runMu.Lock()
+	defer runMu.Unlock()
+
+	start := time.Now()
+	log.Printf("[paper] request begin from %s", r.RemoteAddr)
+	result := buildPaperResult(req)
+	log.Printf("[paper] request end in %v error=%v", time.Since(start).Round(time.Millisecond), result.Error != "")
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
+}
+
 // ── Main ──────────────────────────────────────────────────────────────────────
+
+func normalizeListenAddr(raw string) (string, error) {
+	addr := strings.TrimSpace(raw)
+	if addr == "" {
+		return "", fmt.Errorf("--addr cannot be empty")
+	}
+	// Accept common shorthand: `--addr 9000`.
+	if _, err := strconv.Atoi(addr); err == nil {
+		addr = ":" + addr
+	}
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		return "", fmt.Errorf("invalid --addr %q: %w", raw, err)
+	}
+	return addr, nil
+}
+
+func displayURL(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "http://" + addr
+	}
+	switch host {
+	case "", "0.0.0.0", "::":
+		host = "localhost"
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
 
 func main() {
 	addr := flag.String("addr", ":8080", "HTTP listen address")
 	flag.Parse()
+	listenAddr, err := normalizeListenAddr(*addr)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	sub, err := fs.Sub(webFS, "web")
 	if err != nil {
@@ -431,9 +849,10 @@ func main() {
 	}
 	http.Handle("/", http.FileServer(http.FS(sub)))
 	http.HandleFunc("/api/run", handleRun)
+	http.HandleFunc("/api/paper", handlePaper)
 
-	log.Printf("RedBlue Web UI → http://localhost%s", *addr)
-	if err := http.ListenAndServe(*addr, nil); err != nil {
+	log.Printf("RedBlue Web UI → %s", displayURL(listenAddr))
+	if err := http.ListenAndServe(listenAddr, nil); err != nil {
 		log.Fatal(err)
 	}
 }

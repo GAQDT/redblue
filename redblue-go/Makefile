@@ -1,4 +1,5 @@
 PYTHON ?= python3
+ADDR ?= :8080
 
 .PHONY: help demo demo-bank demo-tpcw bench build build-webui webui clean \
         docker-demo docker-bank docker-tpcw docker-clean
@@ -11,6 +12,7 @@ help:
 	@echo "  make bench           # run throughput benchmark"
 	@echo "  make build           # build binary to ./server/bin/redblue"
 	@echo "  make webui           # build + launch web UI on http://localhost:8080"
+	@echo "  make webui ADDR=:9000 # launch web UI on custom address/port"
 	@echo ""
 	@echo "  make docker-demo     # docker: run all scenarios"
 	@echo "  make docker-bank     # docker: run bank only"
@@ -41,7 +43,7 @@ build-webui:
 	cd server && go build -o ./bin/webui ./cmd/webui
 
 webui: build-webui
-	./server/bin/webui
+	./server/bin/webui --addr $(ADDR)
 
 clean:
 	rm -f ./server/bin/redblue

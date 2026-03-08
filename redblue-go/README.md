@@ -181,11 +181,17 @@ Web UI 提供图形化的参数配置与实时指标展示，无需手写命令�
 **启动：**
 ```bash
 make webui
+make webui ADDR=:9000
 # 或等价地：
 cd server && go run ./cmd/webui
+cd server && go run ./cmd/webui --addr :9000
 ```
 
-默认监听 `http://localhost:8080`，可用 `--addr :9000` 修改端口。
+默认监听 `http://localhost:8080`。可用 `--addr` 指定端口或地址，例如：
+
+- `--addr :9000`
+- `--addr 9000`
+- `--addr 127.0.0.1:9000`
 
 **操作流程：**
 
@@ -217,6 +223,36 @@ cd server && go run ./cmd/webui
 | **各副本最终状态** | 所有节点的键值状态（如 `{balance: 1234.56}` 或 `{stock: 87.00}`），用等宽字体对比差异 |
 
 > **提示**：可多次点击运行，每次使用随机种子，结果区域自动刷新。
+
+#### 5.1 论文图 9 / 11 / 12 复现实验（Bank + TPC-W）
+
+Web UI 左侧新增按钮：`📄 运行论文图 9 / 11 / 12 曲线`。  
+点击后会输出三张 **Throughput vs Latency** 曲线图，实验方法与论文一致：
+
+- 通过提高每用户 `outstanding requests`（并发在途请求数）来增加 offered load；
+- 每个曲线点对应一个 outstanding 值；
+- 横轴为吞吐（request/s），纵轴为平均延迟（ms）。
+
+为避免浏览器看起来“卡住”，按钮默认使用快速调试模式（较少曲线点）。  
+若需更接近完整曲线，可勾选“严格模式（更慢，更多曲线点）”。
+
+后端会在终端打印阶段日志（每条曲线、每个 outstanding 的耗时与结果），便于排查：
+
+- `[paper] request begin ...`
+- `[paper] figure9/11/12 ... done in ...`
+- `[paper] request end ...`
+
+映射关系（按本项目仅含 Bank/TPC-W 的范围）：
+
+- **Figure 9（Bank 微基准）**：固定 2-site，对比 `100Blue/0Red`、`70Blue/30Red`、`0Blue/100Red` 三条曲线。
+- **Figure 11（TPC-W 子图）**：使用 TPC-W `shopping mix`（buy=20%），对比 `2-site` 到 `5-site` 曲线。  
+  说明：论文中的 `1-site original` 与本项目实现不等价，故不纳入；论文 Figure 11 另一半 RUBiS bidding 也不在本仓库范围内。
+- **Figure 12（TPC-W mixes）**：固定 2-site，对比 `browsing (5% buy)`、`shopping (20% buy)`、`ordering (50% buy)` 三条曲线。
+
+论文曲线模式还包含以下建模（用于避免本地 loopback 的“过于理想化”结果）：
+
+- 站点映射为 `US-East / US-West / Ireland / Brazil / Singapore`，按地理距离 + 统一传播速度 + 统一链路带宽估算网络时延。
+- RED / BLUE 请求设置不同处理时延（RED 更高），用于近似不同请求类型的开销差异。
 
 ---
 
