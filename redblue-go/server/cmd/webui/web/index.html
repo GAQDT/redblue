@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>RedBlue Consistency - Interactive Benchmark</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; display: flex; height: 100vh; overflow: hidden; }
+
+        /* ── Panels ── */
+        .left-panel  { flex: 4; padding: 20px 30px; background: #f4f7f6; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; min-width: 300px; }
+        .right-panel { flex: 6; background: #fff; padding: 20px 40px; overflow-y: auto; border-left: 2px solid #e0e0e0; box-shadow: -2px 0 5px rgba(0,0,0,0.05); }
+
+        h1, h2 { color: #2c3e50; }
+        h1 { font-size: 1.5em; margin: 0 0 4px; padding-bottom: 10px; border-bottom: 1px solid #eee; }
+        h2 { font-size: 1.05em; margin: 0 0 14px; }
+
+        /* ── Tabs ── */
+        .tabs { display: flex; gap: 8px; }
+        .tab-btn { padding: 8px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: bold; transition: all 0.2s; }
+        .tab-btn.active { background-color: #2c3e50; color: #fff; }
+        .tab-btn:not(.active) { background-color: #e0e0e0; color: #555; }
+        .tab-btn:hover:not(.active) { background-color: #d0d0d0; }
+
+        /* ── Param card ── */
+        .param-card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+        .param-row { margin-bottom: 14px; }
+        .param-label { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px; color: #555; }
+        .param-value { font-weight: bold; color: #2c3e50; }
+        input[type=range] { width: 100%; accent-color: #3498db; cursor: pointer; }
+        .interest-display { background: #f8f9fa; border-radius: 4px; padding: 9px 12px; margin-bottom: 14px; font-size: 13px; display: flex; justify-content: space-between; }
+
+        /* ── Run button ── */
+        .btn-run { width: 100%; padding: 13px; background-color: #27ae60; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 15px; font-weight: bold; transition: opacity 0.2s; margin-top: 4px; }
+        .btn-run:hover:not(:disabled) { opacity: 0.85; }
+        .btn-run:disabled { background-color: #bdc3c7 !important; cursor: not-allowed; }
+
+        /* ── Info box ── */
+        .info-box { background: #fff; padding: 14px 16px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.08); font-size: 13px; line-height: 1.6; color: #555; border-left: 4px solid #3498db; }
+
+        /* ── Right panel: stats ── */
+        .stats-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 20px; }
+        .stat-card { background: #fff; padding: 16px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); text-align: center; }
+        .stat-value { font-size: 1.8em; font-weight: bold; color: #2c3e50; }
+        .stat-label { font-size: 12px; color: #7f8c8d; margin-top: 4px; }
+
+        /* ── RED/BLUE section ── */
+        .rb-section { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .rb-row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 14px; }
+        .rb-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+        .rb-label { color: #555; flex: 1; }
+        .rb-value { font-weight: bold; font-family: 'Consolas', monospace; }
+        .red-text  { color: #e74c3c; }
+        .blue-text { color: #3498db; }
+        .chart-wrap { width: 160px; height: 160px; flex-shrink: 0; }
+
+        /* ── Badge ── */
+        .badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 4px; font-size: 13px; font-weight: bold; margin-top: 8px; }
+        .badge-ok  { background: #d5f5e3; color: #1e8449;  border: 1px solid #a9dfbf; }
+        .badge-err { background: #fadbd8; color: #922b21; border: 1px solid #f1948a; }
+
+        /* ── Site states ── */
+        .states-section { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .state-row { display: flex; align-items: baseline; padding: 9px 0; border-bottom: 1px solid #f0f0f0; font-family: 'Consolas', monospace; font-size: 13px; }
+        .state-row:last-child { border-bottom: none; }
+        .state-site { color: #2c3e50; font-weight: bold; width: 80px; flex-shrink: 0; }
+        .state-val  { color: #333; }
+
+        /* ── Error box ── */
+        .err-box { background: #fadbd8; border-left: 4px solid #e74c3c; padding: 12px 16px; border-radius: 4px; margin-bottom: 16px; font-size: 14px; color: #922b21; }
+
+        /* ── Placeholder ── */
+        .placeholder { text-align: center; padding: 80px 20px; color: #aaa; }
+        .placeholder .icon { font-size: 52px; margin-bottom: 12px; }
+        .placeholder p { font-size: 15px; margin: 0; }
+
+        /* ── Spinner ── */
+        .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; vertical-align: middle; margin-right: 6px; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ── Latency section ── */
+        .latency-section { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .latency-chart-wrap { position: relative; height: 220px; }
+
+        /* ── Log-style entry (reused from demo_1) ── */
+        .log-entry { margin-bottom: 10px; padding: 10px 12px; border-left: 4px solid #ddd; background: #fdfdfd; font-size: 13px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); animation: fadeIn 0.3s ease-in-out; border-radius: 0 4px 4px 0; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: translateX(0); } }
+    </style>
+</head>
+<body>
+
+<!-- ══════════════════════════ LEFT: Parameters ══════════════════════════════ -->
+<div class="left-panel">
+
+    <div>
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
+            <span style="font-size:22px;">🔴🔵</span>
+            <h1>RedBlue 一致性 Benchmark</h1>
+        </div>
+        <div class="tabs">
+            <button class="tab-btn active" id="tab-bank" onclick="switchTab('bank')">Bank 场景</button>
+            <button class="tab-btn"        id="tab-tpcw" onclick="switchTab('tpcw')">TPC-W 场景</button>
+        </div>
+    </div>
+
+    <!-- Parameter card -->
+    <div class="param-card">
+        <h2>📐 参数配置</h2>
+
+        <!-- Common -->
+        <div class="param-row">
+            <div class="param-label">
+                <span>副本站点数 (Sites)</span>
+                <span class="param-value" id="val-sites">2</span>
+            </div>
+            <input type="range" id="sl-sites" min="2" max="5" value="2" step="1"
+                oninput="sync('val-sites', this.value)">
+        </div>
+        <div class="param-row">
+            <div class="param-label">
+                <span>操作数量 (Ops)</span>
+                <span class="param-value" id="val-ops">1,000</span>
+            </div>
+            <input type="range" id="sl-ops" min="100" max="20000" value="1000" step="100"
+                oninput="document.getElementById('val-ops').textContent = Number(this.value).toLocaleString()">
+        </div>
+
+        <!-- Bank params -->
+        <div id="params-bank">
+            <div class="param-row">
+                <div class="param-label">
+                    <span>取款概率 <span class="red-text">(Withdraw)</span></span>
+                    <span class="param-value red-text" id="val-wp">10%</span>
+                </div>
+                <input type="range" id="sl-wp" min="0" max="60" value="10" step="1"
+                    style="accent-color:#e74c3c"
+                    oninput="syncPct('val-wp', this.value)">
+            </div>
+            <div class="param-row">
+                <div class="param-label">
+                    <span>存款概率 <span class="blue-text">(Deposit)</span></span>
+                    <span class="param-value blue-text" id="val-dp">80%</span>
+                </div>
+                <input type="range" id="sl-dp" min="0" max="90" value="80" step="1"
+                    style="accent-color:#3498db"
+                    oninput="syncPct('val-dp', this.value)">
+            </div>
+            <div class="interest-display">
+                <span style="color:#7f8c8d;">计息概率 (Interest) = 余量</span>
+                <span id="val-interest" style="font-weight:bold;color:#27ae60;">10%</span>
+            </div>
+            <div class="param-row">
+                <div class="param-label">
+                    <span>利率 <span style="color:#27ae60;">(Rate)</span></span>
+                    <span class="param-value" style="color:#27ae60;" id="val-rate">5%</span>
+                </div>
+                <input type="range" id="sl-rate" min="1" max="20" value="5" step="1"
+                    style="accent-color:#27ae60"
+                    oninput="document.getElementById('val-rate').textContent = this.value + '%'">
+            </div>
+        </div>
+
+        <!-- TPC-W params -->
+        <div id="params-tpcw" style="display:none;">
+            <div class="param-row">
+                <div class="param-label">
+                    <span>购买概率 <span class="red-text">(Buy)</span></span>
+                    <span class="param-value red-text" id="val-bp">30%</span>
+                </div>
+                <input type="range" id="sl-bp" min="5" max="70" value="30" step="1"
+                    style="accent-color:#e74c3c"
+                    oninput="document.getElementById('val-bp').textContent = this.value + '%'">
+            </div>
+            <div class="param-row">
+                <div class="param-label">
+                    <span>库存阈值 (Threshold)</span>
+                    <span class="param-value" id="val-thr">10</span>
+                </div>
+                <input type="range" id="sl-thr" min="1" max="50" value="10" step="1"
+                    oninput="sync('val-thr', this.value)">
+            </div>
+            <div class="param-row">
+                <div class="param-label">
+                    <span>补货量 (Restock)</span>
+                    <span class="param-value" id="val-rs">21</span>
+                </div>
+                <input type="range" id="sl-rs" min="5" max="100" value="21" step="1"
+                    oninput="sync('val-rs', this.value)">
+            </div>
+        </div>
+
+        <button class="btn-run" id="btn-run" onclick="runBenchmark()">
+            ▶ 运行 Benchmark
+        </button>
+    </div>
+
+    <!-- Info box -->
+    <div class="info-box">
+        <strong style="color:#2c3e50;">RED vs BLUE：</strong>
+        <span class="red-text">RED 操作</span>需全局序列化，等待所有副本确认才返回。
+        <span class="blue-text">BLUE 操作</span>本地立即执行，异步广播，最终收敛。
+    </div>
+
+</div>
+
+<!-- ══════════════════════════ RIGHT: Results ════════════════════════════════ -->
+<div class="right-panel">
+    <h1>📊 运行结果</h1>
+
+    <!-- Placeholder -->
+    <div id="placeholder" class="placeholder">
+        <div class="icon">📈</div>
+        <p>配置参数后点击"运行 Benchmark"</p>
+    </div>
+
+    <div id="results" style="display:none;">
+
+        <!-- Error -->
+        <div id="err-box" class="err-box" style="display:none;">
+            <strong>错误：</strong><span id="err-msg"></span>
+        </div>
+
+        <!-- Stat cards -->
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-value" id="c-total">—</div>
+                <div class="stat-label">总操作数</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value" id="c-tput">—</div>
+                <div class="stat-label">ops / sec</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value" id="c-ms">—</div>
+                <div class="stat-label">耗时</div>
+            </div>
+        </div>
+
+        <!-- RED / BLUE distribution -->
+        <div class="rb-section">
+            <h2>RED / BLUE 操作分布</h2>
+            <div style="display:flex;align-items:center;gap:24px;">
+                <div class="chart-wrap">
+                    <canvas id="donut"></canvas>
+                </div>
+                <div style="flex:1;">
+                    <div class="rb-row">
+                        <div class="rb-dot" style="background:#e74c3c;"></div>
+                        <span class="rb-label">RED（同步全局序列化）</span>
+                        <span id="lbl-red" class="rb-value red-text">—</span>
+                    </div>
+                    <div class="rb-row" style="margin-bottom:14px;">
+                        <div class="rb-dot" style="background:#3498db;"></div>
+                        <span class="rb-label">BLUE（异步最终一致）</span>
+                        <span id="lbl-blue" class="rb-value blue-text">—</span>
+                    </div>
+                    <div id="badge-ok"  class="badge badge-ok"  style="display:none;">✓ 所有副本状态一致</div>
+                    <div id="badge-div" class="badge badge-err" style="display:none;">✗ 副本状态不一致</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Per-site latency chart (Figure 8 style) -->
+        <div class="latency-section">
+            <h2>各站点 RED / BLUE 平均延迟 (ms)</h2>
+            <div class="latency-chart-wrap">
+                <canvas id="lat-chart"></canvas>
+            </div>
+            <p style="font-size:12px;color:#95a5a6;margin:8px 0 0;text-align:right;">
+                RED 操作因同步屏障延迟明显高于 BLUE 异步操作
+            </p>
+        </div>
+
+        <!-- Per-site final states -->
+        <div class="states-section">
+            <h2>各副本最终状态</h2>
+            <div id="states-body"></div>
+        </div>
+
+    </div>
+</div>
+
+<script>
+    let currentTab = 'bank';
+    let chart = null;
+    let latChart = null;
+
+    // ── Slider helpers ────────────────────────────────────────────────────────
+    function sync(id, val) {
+        document.getElementById(id).textContent = val;
+    }
+    function syncPct(id, val) {
+        document.getElementById(id).textContent = val + '%';
+        updateInterest();
+    }
+    function updateInterest() {
+        const w = parseInt(document.getElementById('sl-wp').value || 0);
+        const d = parseInt(document.getElementById('sl-dp').value || 0);
+        document.getElementById('val-interest').textContent = Math.max(0, 100 - w - d) + '%';
+    }
+
+    // ── Tab switching ─────────────────────────────────────────────────────────
+    function switchTab(tab) {
+        currentTab = tab;
+        document.getElementById('params-bank').style.display = tab === 'bank' ? '' : 'none';
+        document.getElementById('params-tpcw').style.display = tab === 'tpcw' ? '' : 'none';
+        document.getElementById('tab-bank').className = 'tab-btn' + (tab === 'bank' ? ' active' : '');
+        document.getElementById('tab-tpcw').className = 'tab-btn' + (tab === 'tpcw' ? ' active' : '');
+    }
+
+    // ── Run ───────────────────────────────────────────────────────────────────
+    async function runBenchmark() {
+        const btn = document.getElementById('btn-run');
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> 运行中…';
+        document.getElementById('placeholder').style.display = 'none';
+        document.getElementById('results').style.display = 'none';
+        document.getElementById('err-box').style.display = 'none';
+
+        const req = {
+            scenario:      currentTab,
+            sites:         parseInt(document.getElementById('sl-sites').value),
+            ops:           parseInt(document.getElementById('sl-ops').value),
+            seed:          0,
+            withdraw_prob: parseInt(document.getElementById('sl-wp').value)   / 100,
+            deposit_prob:  parseInt(document.getElementById('sl-dp').value)   / 100,
+            rate:          parseInt(document.getElementById('sl-rate').value) / 100,
+            buy_prob:      parseInt(document.getElementById('sl-bp').value)   / 100,
+            threshold:     parseFloat(document.getElementById('sl-thr').value),
+            restock:       parseFloat(document.getElementById('sl-rs').value),
+        };
+
+        try {
+            const resp = await fetch('/api/run', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(req),
+            });
+            const data = await resp.json();
+            if (data.error) {
+                document.getElementById('err-msg').textContent = data.error;
+                document.getElementById('err-box').style.display = '';
+            } else {
+                showResults(data);
+            }
+            document.getElementById('results').style.display = '';
+        } catch (e) {
+            document.getElementById('err-msg').textContent = e.message;
+            document.getElementById('err-box').style.display = '';
+            document.getElementById('results').style.display = '';
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '▶ 运行 Benchmark';
+        }
+    }
+
+    // ── Display results ───────────────────────────────────────────────────────
+    function showResults(d) {
+        // Stat cards
+        document.getElementById('c-total').textContent = d.total.toLocaleString();
+        document.getElementById('c-tput').textContent  =
+            d.throughput >= 1000
+                ? (d.throughput / 1000).toFixed(1) + 'K'
+                : Math.round(d.throughput).toString();
+        document.getElementById('c-ms').textContent =
+            d.elapsed_ms >= 1000
+                ? (d.elapsed_ms / 1000).toFixed(1) + 's'
+                : d.elapsed_ms + 'ms';
+
+        // RED / BLUE labels
+        document.getElementById('lbl-red').textContent  = `${d.red.toLocaleString()}  (${pct(d.red, d.total)}%)`;
+        document.getElementById('lbl-blue').textContent = `${d.blue.toLocaleString()}  (${pct(d.blue, d.total)}%)`;
+
+        // Donut chart
+        if (chart) chart.destroy();
+        chart = new Chart(document.getElementById('donut').getContext('2d'), {
+            type: 'doughnut',
+            data: {
+                labels: ['RED', 'BLUE'],
+                datasets: [{
+                    data: [d.red, d.blue],
+                    backgroundColor: ['#e74c3c', '#3498db'],
+                    borderWidth: 0,
+                    hoverOffset: 4,
+                }],
+            },
+            options: {
+                cutout: '62%',
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: ctx => ` ${ctx.label}: ${ctx.parsed.toLocaleString()} (${pct(ctx.parsed, d.total)}%)`,
+                        },
+                    },
+                },
+            },
+        });
+
+        // Consistency badge
+        document.getElementById('badge-ok').style.display  = d.consistent ? '' : 'none';
+        document.getElementById('badge-div').style.display = d.consistent ? 'none' : '';
+
+        // Latency bar chart (Figure 8 style)
+        if (d.latencies && Object.keys(d.latencies).length > 0) {
+            const sites = Object.keys(d.latencies).sort();
+            const redData  = sites.map(s => parseFloat(d.latencies[s].red_avg_ms.toFixed(3)));
+            const blueData = sites.map(s => parseFloat(d.latencies[s].blue_avg_ms.toFixed(3)));
+            if (latChart) latChart.destroy();
+            latChart = new Chart(document.getElementById('lat-chart').getContext('2d'), {
+                type: 'bar',
+                data: {
+                    labels: sites,
+                    datasets: [
+                        {
+                            label: 'RED avg latency (ms)',
+                            data: redData,
+                            backgroundColor: 'rgba(231, 76, 60, 0.75)',
+                            borderColor: '#e74c3c',
+                            borderWidth: 1,
+                        },
+                        {
+                            label: 'BLUE avg latency (ms)',
+                            data: blueData,
+                            backgroundColor: 'rgba(52, 152, 219, 0.75)',
+                            borderColor: '#3498db',
+                            borderWidth: 1,
+                        },
+                    ],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        mode: 'index',       // show all datasets at the same x index
+                        intersect: false,    // trigger even when not directly on the bar
+                    },
+                    plugins: {
+                        legend: {
+                            position: 'top',
+                            labels: { color: '#2c3e50', font: { family: 'Segoe UI', size: 12 } },
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y.toFixed(3)} ms`,
+                            },
+                        },
+                    },
+                    scales: {
+                        x: {
+                            ticks: { color: '#555', font: { family: 'Segoe UI' } },
+                            grid: { color: '#f0f0f0' },
+                        },
+                        y: {
+                            beginAtZero: true,
+                            ticks: {
+                                color: '#555',
+                                font: { family: 'Segoe UI' },
+                                callback: v => v.toFixed(3) + ' ms',
+                            },
+                            grid: { color: '#f0f0f0' },
+                            title: { display: true, text: '平均延迟 (ms)', color: '#7f8c8d', font: { size: 12 } },
+                        },
+                    },
+                },
+            });
+        }
+
+        // Per-site states
+        const body = document.getElementById('states-body');
+        body.innerHTML = '';
+        Object.keys(d.states).sort().forEach(site => {
+            const row = document.createElement('div');
+            row.className = 'state-row log-entry log-blue';
+            row.innerHTML =
+                `<span class="state-site">${esc(site)}</span>` +
+                `<span class="state-val">${esc(d.states[site])}</span>`;
+            body.appendChild(row);
+        });
+    }
+
+    function pct(n, total) {
+        return total > 0 ? (n / total * 100).toFixed(1) : '0.0';
+    }
+    function esc(s) {
+        return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+</script>
+</body>
+</html>
