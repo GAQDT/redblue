@@ -1,5 +1,18 @@
 package core
 
+// VectorClock maps site-ID → logical timestamp.
+// A zero entry is equivalent to the site not existing in the map.
+type VectorClock map[string]uint64
+
+// Clone returns a deep copy of the vector clock.
+func (vc VectorClock) Clone() VectorClock {
+	c := make(VectorClock, len(vc))
+	for k, v := range vc {
+		c[k] = v
+	}
+	return c
+}
+
 // Color marks whether an operation is eventually-consistent (blue)
 // or must be globally serialized (red).
 type Color string

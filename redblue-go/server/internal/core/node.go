@@ -72,6 +72,7 @@ func (pc *peerConn) closeConn() {
 
 // PeerAddr identifies another replica node.
 type PeerAddr struct {
+	ID   string // site identifier — used as the vector-clock key
 	Host string
 	Port int
 }
@@ -81,6 +82,17 @@ type Message struct {
 	Type    string                 `json:"type"`
 	Op      string                 `json:"op,omitempty"`
 	Payload map[string]interface{} `json:"payload,omitempty"`
+	SiteID  string                 `json:"site_id,omitempty"` // sender's site ID
+	VClock  VectorClock            `json:"vclock,omitempty"`  // sender's causal timestamp
+}
+
+// pendingBlue is a blue op that has been received but not yet applied
+// because its causal predecessors have not all arrived.
+type pendingBlue struct {
+	senderID string
+	op       string
+	payload  map[string]interface{}
+	vc       VectorClock
 }
 
 // Response is one JSON reply in the protocol.
@@ -103,12 +115,33 @@ type ReplicaNode struct {
 	handlers  map[string]ApplyFn
 	blueQueue chan func() // tasks = outgoing blue RPCs
 	blueWg    sync.WaitGroup
-	redMu     sync.Mutex // serializes RED protocol rounds per node
+	redMu     sync.Mutex // serializes RED protocol rounds at the primary
 
 	listener net.Listener
 
+	// connPool is used exclusively for synchronous protocol RPCs
+	// (flush_barrier, apply_red, propose_red).
 	connPool map[string]*peerConn
 	poolMu   sync.Mutex
+
+	// bluePool is used exclusively by the blueWorker goroutine for async
+	// apply_blue sends.  Keeping it separate from connPool ensures the
+	// blueWorker never contends with synchronous callers on the same
+	// per-peer mutex, which would otherwise cause a deadlock when a
+	// propose_red call holds connPool[primary].mu while the blueWorker
+	// also needs to reach the primary.
+	bluePool   map[string]*peerConn
+	bluePoolMu sync.Mutex
+
+	// Primary-based red serialization.
+	// nil means this node IS the primary.
+	primaryPeer *PeerAddr
+
+	// Vector-clock causal consistency fields.
+	vclock    VectorClock   // local causal timestamp
+	vclockMu  sync.Mutex
+	pending   []pendingBlue // ops (blue or red) waiting for causal predecessors
+	pendingMu sync.Mutex
 
 	Logs  []LogEntry
 	LogMu sync.Mutex
@@ -123,6 +156,142 @@ func NewReplicaNode(id, host string, port int) *ReplicaNode {
 		handlers:  make(map[string]ApplyFn),
 		blueQueue: make(chan func(), 2048),
 		connPool:  make(map[string]*peerConn),
+		bluePool:  make(map[string]*peerConn),
+		vclock:    VectorClock{id: 0},
+	}
+}
+
+// InitVC pre-populates the vector clock with an entry (value 0) for every
+// site in the cluster.  Must be called before Start().
+func (n *ReplicaNode) InitVC(allSiteIDs []string) {
+	n.vclockMu.Lock()
+	for _, id := range allSiteIDs {
+		if _, ok := n.vclock[id]; !ok {
+			n.vclock[id] = 0
+		}
+	}
+	n.vclockMu.Unlock()
+}
+
+// SetPrimary designates peer as the global serializer for red ops.
+// All ApplyRed calls on this node will be forwarded to peer via propose_red.
+// Must be called before Start().
+func (n *ReplicaNode) SetPrimary(peer PeerAddr) {
+	n.primaryPeer = &peer
+}
+
+// IsPrimary reports whether this node is the primary serializer for red ops.
+func (n *ReplicaNode) IsPrimary() bool {
+	return n.primaryPeer == nil
+}
+
+// runRedProtocol executes the full red-op serialization protocol.
+// Only the primary should call this; redMu is the cluster-wide serialization point.
+//
+//  1. Drain own outgoing blue queue.
+//  2. flush_barrier every peer (they drain too).
+//  3. Increment own VC, apply shadow locally.
+//  4. Send apply_red (with VC) to every peer via the causal-delivery buffer.
+func (n *ReplicaNode) runRedProtocol(shadow ShadowOp) {
+	n.redMu.Lock()
+	defer n.redMu.Unlock()
+
+	n.blueWg.Wait()
+
+	for _, peer := range n.Peers {
+		if err := n.rpcWithRetry(peer, Message{Type: "flush_barrier"}); err != nil {
+			fmt.Printf("[WARN] %s: flush_barrier to %s:%d: %v\n", n.ID, peer.Host, peer.Port, err)
+		}
+	}
+
+	n.vclockMu.Lock()
+	n.vclock[n.ID]++
+	vc := n.vclock.Clone()
+	n.vclockMu.Unlock()
+
+	n.StateMu.Lock()
+	shadow.Apply(n.State)
+	n.StateMu.Unlock()
+
+	for _, peer := range n.Peers {
+		if err := n.rpcWithRetry(peer, Message{
+			Type:    "apply_red",
+			Op:      shadow.Name,
+			Payload: shadow.Payload,
+			SiteID:  n.ID,
+			VClock:  vc,
+		}); err != nil {
+			fmt.Printf("[WARN] %s: apply_red to %s:%d: %v\n", n.ID, peer.Host, peer.Port, err)
+		}
+	}
+}
+
+// canDeliver reports whether a blue op sent by senderID with causal timestamp
+// msgVC is ready to apply against the local vector clock localVC.
+//
+// Delivery condition (standard causal delivery):
+//
+//	localVC[senderID] == msgVC[senderID] - 1        (next expected from sender)
+//	localVC[z]        >= msgVC[z]  for all z≠sender (all other deps satisfied)
+func canDeliver(localVC VectorClock, senderID string, msgVC VectorClock) bool {
+	for site, t := range msgVC {
+		if site == senderID {
+			if localVC[site] != t-1 {
+				return false
+			}
+		} else {
+			if localVC[site] < t {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// tryApplyPending scans the pending buffer and applies every blue op whose
+// causal predecessors have now been received, repeating until no progress.
+func (n *ReplicaNode) tryApplyPending() {
+	for {
+		// Snapshot the current VC (avoids holding two locks simultaneously).
+		n.vclockMu.Lock()
+		localVC := n.vclock.Clone()
+		n.vclockMu.Unlock()
+
+		// Find the first deliverable op.
+		n.pendingMu.Lock()
+		applied := -1
+		for i, p := range n.pending {
+			if canDeliver(localVC, p.senderID, p.vc) {
+				applied = i
+				break
+			}
+		}
+		if applied < 0 {
+			n.pendingMu.Unlock()
+			return
+		}
+		p := n.pending[applied]
+		// O(1) removal: swap with last element.
+		last := len(n.pending) - 1
+		n.pending[applied] = n.pending[last]
+		n.pending = n.pending[:last]
+		n.pendingMu.Unlock()
+
+		// Apply the op.
+		fn := n.handlers[p.op]
+		n.StateMu.Lock()
+		fn(n.State, p.payload)
+		n.StateMu.Unlock()
+
+		// Advance local VC to max(local, received).
+		n.vclockMu.Lock()
+		for site, t := range p.vc {
+			if t > n.vclock[site] {
+				n.vclock[site] = t
+			}
+		}
+		n.vclockMu.Unlock()
+		// Loop: applying this op may have unblocked further pending ops.
 	}
 }
 
@@ -155,6 +324,15 @@ func (n *ReplicaNode) Stop() {
 	}
 	n.connPool = make(map[string]*peerConn)
 	n.poolMu.Unlock()
+
+	n.bluePoolMu.Lock()
+	for _, pc := range n.bluePool {
+		pc.mu.Lock()
+		pc.closeConn()
+		pc.mu.Unlock()
+	}
+	n.bluePool = make(map[string]*peerConn)
+	n.bluePoolMu.Unlock()
 }
 
 // ── Server side ───────────────────────────────────────────────────────────────
@@ -187,28 +365,56 @@ func (n *ReplicaNode) dispatch(msg Message) Response {
 	switch msg.Type {
 
 	case "apply_blue":
-		fn, ok := n.handlers[msg.Op]
-		if !ok {
+		if _, ok := n.handlers[msg.Op]; !ok {
 			return Response{Status: "error", Msg: "unknown op: " + msg.Op}
 		}
-		n.StateMu.Lock()
-		fn(n.State, msg.Payload)
-		n.StateMu.Unlock()
+		// Buffer the op; apply only when all causal predecessors have arrived.
+		n.pendingMu.Lock()
+		n.pending = append(n.pending, pendingBlue{
+			senderID: msg.SiteID,
+			op:       msg.Op,
+			payload:  msg.Payload,
+			vc:       msg.VClock,
+		})
+		n.pendingMu.Unlock()
+		n.tryApplyPending()
 		return Response{Status: "ok"}
 
 	case "flush_barrier":
+		// Best-effort: drain any ready pending blues before waiting on outgoing sends.
+		n.tryApplyPending()
 		// Block until all our own outgoing blue sends complete.
 		n.blueWg.Wait()
 		return Response{Status: "ok"}
 
-	case "apply_red":
+	case "propose_red":
+		// Sent by a non-primary node that wants a red op serialized here.
+		// redMu serializes concurrent proposals; runRedProtocol will send
+		// apply_red back to all peers (including the proposer) when done.
 		fn, ok := n.handlers[msg.Op]
 		if !ok {
 			return Response{Status: "error", Msg: "unknown op: " + msg.Op}
 		}
-		n.StateMu.Lock()
-		fn(n.State, msg.Payload)
-		n.StateMu.Unlock()
+		n.runRedProtocol(ShadowOp{Name: msg.Op, Payload: msg.Payload, Fn: fn})
+		return Response{Status: "ok"}
+
+	case "apply_red":
+		if _, ok := n.handlers[msg.Op]; !ok {
+			return Response{Status: "error", Msg: "unknown op: " + msg.Op}
+		}
+		// Route through the same causal-delivery buffer as blue ops.
+		// tryApplyPending will apply this op (and update the VC) only after
+		// all causally preceding blue ops have been applied, matching Gemini's
+		// behaviour where the red shadow is propagated via the causal log.
+		n.pendingMu.Lock()
+		n.pending = append(n.pending, pendingBlue{
+			senderID: msg.SiteID,
+			op:       msg.Op,
+			payload:  msg.Payload,
+			vc:       msg.VClock,
+		})
+		n.pendingMu.Unlock()
+		n.tryApplyPending()
 		return Response{Status: "ok"}
 
 	case "get_state":
@@ -234,7 +440,8 @@ func (n *ReplicaNode) blueWorker() {
 
 // ── Persistent connection pool ────────────────────────────────────────────────
 
-// getPeerConn returns (or lazily creates) the pool entry for peer.
+// getPeerConn returns (or lazily creates) the sync pool entry for peer.
+// Used only for synchronous protocol RPCs (flush_barrier, apply_red, propose_red).
 func (n *ReplicaNode) getPeerConn(peer PeerAddr) *peerConn {
 	key := fmt.Sprintf("%s:%d", peer.Host, peer.Port)
 	n.poolMu.Lock()
@@ -245,6 +452,52 @@ func (n *ReplicaNode) getPeerConn(peer PeerAddr) *peerConn {
 	}
 	n.poolMu.Unlock()
 	return pc
+}
+
+// getBlueConn returns (or lazily creates) the async pool entry for peer.
+// Used only by the blueWorker goroutine for apply_blue sends.
+func (n *ReplicaNode) getBlueConn(peer PeerAddr) *peerConn {
+	key := fmt.Sprintf("%s:%d", peer.Host, peer.Port)
+	n.bluePoolMu.Lock()
+	pc, ok := n.bluePool[key]
+	if !ok {
+		pc = &peerConn{addr: key}
+		n.bluePool[key] = pc
+	}
+	n.bluePoolMu.Unlock()
+	return pc
+}
+
+// blueRPC sends msg to peer over the dedicated async (blue) connection.
+// Must only be called from the blueWorker goroutine.
+func (n *ReplicaNode) blueRPC(peer PeerAddr, msg Message) Response {
+	pc := n.getBlueConn(peer)
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+
+	for attempt := 0; attempt < 2; attempt++ {
+		if pc.conn == nil {
+			conn, err := net.DialTimeout("tcp", pc.addr, 2*time.Second)
+			if err != nil {
+				return Response{Status: "error", Msg: err.Error()}
+			}
+			pc.conn = conn
+			pc.enc = json.NewEncoder(conn)
+			pc.scanner = bufio.NewScanner(conn)
+		}
+		_ = pc.conn.SetDeadline(time.Now().Add(30 * time.Second))
+		if err := pc.enc.Encode(msg); err != nil {
+			pc.closeConn()
+			continue
+		}
+		if pc.scanner.Scan() {
+			var resp Response
+			json.Unmarshal(pc.scanner.Bytes(), &resp)
+			return resp
+		}
+		pc.closeConn()
+	}
+	return Response{Status: "error", Msg: "blueRPC to " + pc.addr + " failed after reconnect"}
 }
 
 // rpc sends msg to peer over the persistent connection.
@@ -351,50 +604,58 @@ func (n *ReplicaNode) AddLog(site, originalOp, generatorMsg, shadowName string, 
 }
 
 // ApplyBlue applies locally (immediate) then async-replicates to each peer.
+// The local vector clock is incremented before sending so receivers can
+// enforce causal delivery order.
 func (n *ReplicaNode) ApplyBlue(shadow ShadowOp) {
+	// Increment own VC entry and snapshot it for the outgoing messages.
+	n.vclockMu.Lock()
+	n.vclock[n.ID]++
+	vc := n.vclock.Clone()
+	n.vclockMu.Unlock()
+
 	n.StateMu.Lock()
 	shadow.Apply(n.State)
 	n.StateMu.Unlock()
 
 	for _, peer := range n.Peers {
 		p := peer
-		msg := Message{Type: "apply_blue", Op: shadow.Name, Payload: shadow.Payload}
+		msg := Message{
+			Type:    "apply_blue",
+			Op:      shadow.Name,
+			Payload: shadow.Payload,
+			SiteID:  n.ID,
+			VClock:  vc,
+		}
 		n.blueWg.Add(1)
-		n.blueQueue <- func() { n.rpc(p, msg) }
+		n.blueQueue <- func() { n.blueRPC(p, msg) }
 	}
 }
 
-// ApplyRed: sync barrier + atomic apply across all replicas.
+// ApplyRed globally serializes shadow and applies it at every replica.
 //
-//  1. Drain own outgoing blue queue.
-//  2. Tell each peer to drain its own blue queue (flush_barrier) — retried.
-//  3. Apply shadow to self.
-//  4. Apply shadow to each peer (apply_red) — retried until confirmed.
+// If this node is the primary, runRedProtocol executes here directly.
+// Otherwise the shadow is forwarded to the primary via propose_red; the
+// primary then applies it and sends apply_red back to all peers (including
+// this node) through the causal-delivery buffer, ensuring a single global
+// order even when multiple non-primary nodes issue red ops concurrently.
 func (n *ReplicaNode) ApplyRed(shadow ShadowOp) {
-	n.redMu.Lock()
-	defer n.redMu.Unlock()
-
-	n.blueWg.Wait() // step 1
-
-	for _, peer := range n.Peers { // step 2
-		if err := n.rpcWithRetry(peer, Message{Type: "flush_barrier"}); err != nil {
-			fmt.Printf("[WARN] %s: flush_barrier to %s:%d: %v\n", n.ID, peer.Host, peer.Port, err)
-		}
-	}
-
-	n.StateMu.Lock() // step 3
-	shadow.Apply(n.State)
-	n.StateMu.Unlock()
-
-	for _, peer := range n.Peers { // step 4
-		if err := n.rpcWithRetry(peer, Message{
-			Type:    "apply_red",
+	if n.primaryPeer != nil {
+		// Non-primary: forward to the primary for global serialization.
+		// bluePool (async) and connPool (sync) are now separate, so the
+		// blueWorker goroutine can never contend with propose_red on the
+		// same connection — no pre-drain needed here.
+		if err := n.rpcWithRetry(*n.primaryPeer, Message{
+			Type:    "propose_red",
 			Op:      shadow.Name,
 			Payload: shadow.Payload,
+			SiteID:  n.ID,
 		}); err != nil {
-			fmt.Printf("[WARN] %s: apply_red to %s:%d: %v\n", n.ID, peer.Host, peer.Port, err)
+			fmt.Printf("[WARN] %s: propose_red failed: %v\n", n.ID, err)
 		}
+		return
 	}
+	// This node is the primary.
+	n.runRedProtocol(shadow)
 }
 
 // GetState returns a snapshot of the current state (thread-safe).

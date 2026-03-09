@@ -43,14 +43,30 @@ func makeCluster(n, basePort int) ([]*core.ReplicaNode, error) {
 	for i := 0; i < n; i++ {
 		nodes[i] = core.NewReplicaNode(fmt.Sprintf("site-%d", i+1), "127.0.0.1", basePort+i)
 	}
+	allIDs := make([]string, n)
+	for i, node := range nodes {
+		allIDs[i] = node.ID
+	}
 	for i := 0; i < n; i++ {
 		peers := make([]core.PeerAddr, 0, n-1)
 		for j := 0; j < n; j++ {
 			if j != i {
-				peers = append(peers, core.PeerAddr{Host: "127.0.0.1", Port: basePort + j})
+				peers = append(peers, core.PeerAddr{
+					ID:   fmt.Sprintf("site-%d", j+1),
+					Host: "127.0.0.1",
+					Port: basePort + j,
+				})
 			}
 		}
 		nodes[i].Peers = peers
+		nodes[i].InitVC(allIDs)
+	}
+	// nodes[0] is the primary; all others route red ops through it.
+	if n > 1 {
+		primary := core.PeerAddr{ID: nodes[0].ID, Host: "127.0.0.1", Port: basePort}
+		for i := 1; i < n; i++ {
+			nodes[i].SetPrimary(primary)
+		}
 	}
 	for i, node := range nodes {
 		if err := node.Start(); err != nil {

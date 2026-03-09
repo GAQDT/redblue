@@ -29,7 +29,11 @@ redblue-go/
 │   │       └── tpcw.go      # TPC-W 场景（购物车/购买确认）
 │   ├── cmd/
 │   │   ├── redblue/main.go  # Demo 入口：可视化操作日志与副本状态
-│   │   └── bench/main.go    # Benchmark 入口：吞吐量、RED/BLUE 比例、一致性验证
+│   │   ├── bench/main.go    # Benchmark 入口：吞吐量、RED/BLUE 比例、一致性验证
+│   │   └── webui/           # Web UI 服务
+│   │       ├── main.go      # HTTP 后端：/api/run、/api/paper、/api/paper8cd
+│   │       └── web/
+│   │           └── index.html  # 单页前端：参数配置、图表渲染（Chart.js）
 │   └── Dockerfile
 │
 ├── benchmark/               # Python 数据生成工具
@@ -209,6 +213,7 @@ cd server && go run ./cmd/webui --addr :9000
    | 购买概率 Buy | TPC-W | RED 操作（`doBuyConfirm`）触发频率 |
    | 库存阈值 Threshold | TPC-W | 低于此值触发补货 |
    | 补货量 Restock | TPC-W | 补货时增加的库存量 |
+   | 随机种子 Seed | 通用 | `0` = 每次使用 `time.Now().UnixNano()` 随机种子；正整数 = 固定种子，结果可复现 |
 
 3. **点击”运行论文图 8a / 8b（各地理站点延迟）”**：后端启动真实 Go 节点集群，完成所有操作后返回结果。
 
@@ -405,20 +410,167 @@ python main.py tpcw
 
 ## 实现细节
 
-### 持久连接池
+### 1. 持久连接池（双池架构）
 
-每个节点对每个 Peer 维护一条长连接（`peerConn`），避免 per-call TCP 握手。连接断开后自动重拨。
+每个节点对每个 Peer 维护两套独立的长连接池，避免 per-call TCP 握手，并从结构上消除死锁：
 
-### RED 操作的同步确认
+| 连接池 | 字段 | 使用方 | 用途 |
+|--------|------|--------|------|
+| `connPool` | `poolMu` 保护 | 同步协议调用 | `flush_barrier` / `propose_red` / `apply_red` |
+| `bluePool` | `bluePoolMu` 保护 | `blueWorker` goroutine（独占） | 异步 `apply_blue` 发送 |
 
-`ApplyRed` 分四步执行，每步对所有 Peer 重试最多 3 次（指数退避）：
+**为何需要双池？**
 
-1. 排空自身的 BLUE 发送队列
-2. 向所有 Peer 发送 `flush_barrier`（等待其也排空）
-3. 在本地应用 shadow op
-4. 向所有 Peer 发送 `apply_red` **并等待确认**
+在单连接池架构下存在死锁：
+1. 非 primary 节点调用 `ApplyRed`，持有 `connPool[primary].mu` 等待 `propose_red` 返回；
+2. 同节点的 `blueWorker` goroutine 需要 `connPool[primary].mu` 来发送 `apply_blue`；
+3. Primary 的 `flush_barrier` 等待非 primary 节点的 `blueWg`，而 `blueWg` 因步骤 2 无法归零；
+4. 形成完整环形依赖 → 死锁。
 
-步骤 4 的确认机制保证了大数据集下副本不会因偶发 RPC 失败而出现状态分歧。
+双池将同步调用与异步发送的连接彻底分离，从根本上打断该环形依赖。
+
+### 2. 向量时钟与因果序保证
+
+每个节点维护向量时钟 `VectorClock`（`map[string]uint64`），在发送任何操作时附带当前时钟快照：
+
+```
+ApplyBlue → 递增本地 VC → 附带 VC 广播给所有 Peer
+runRedProtocol → 递增本地 VC → 附带 VC 广播 apply_red 给所有 Peer
+```
+
+**因果交付条件**（`canDeliver`）：
+
+```
+localVC[senderID] == msgVC[senderID] - 1    // 这是期望的下一条消息
+localVC[z]        >= msgVC[z]  for all z≠sender  // 发送方在发送时已观察到的所有其他操作均已到达
+```
+
+不满足条件的消息进入 `pending` 缓冲区（`pendingBlue` 结构），`tryApplyPending()` 在每次本地 VC 推进后循环重试，直至所有可交付的消息都被应用。
+
+**与论文 Gemini 向量时钟的主要区别**详见下方"与 Gemini 系统的对比 §差异七"。
+
+### 3. PRIMARY 基全局序列化
+
+RED 操作的全局序列化流程：
+
+```
+非 Primary 节点发起 RED 操作
+    → propose_red (同步) → Primary
+        → Primary 的 runRedProtocol():
+            1. redMu.Lock()          // 集群级序列化点
+            2. blueWg.Wait()         // 排空自身 BLUE 发送队列
+            3. flush_barrier → 所有 Peer（等待各 Peer 也排空）
+            4. 递增本地 VC，本地应用 shadow op
+            5. apply_red (含 VC) → 所有 Peer（进入因果交付缓冲区）
+        → propose_red 返回
+```
+
+`redMu` 是 Primary 上的全局互斥锁，任意时刻只有一个 RED 操作轮次在执行，保证全序。
+
+### 4. 连接重试与健壮性
+
+所有 RPC（`rpcWithRetry`）在首次失败后自动断线重连重试，最多 3 次，采用指数退避（100 ms → 200 ms → 400 ms）。重试覆盖网络瞬断、对端端口未就绪等常见场景。
+
+---
+
+## 与 Gemini 系统的对比
+
+Gemini 是论文 Li et al., OSDI'12 描述的原型系统。本项目实现了论文核心协议的主要机制，但在工程架构和部分高级特性上与 Gemini 存在以下差异：
+
+### 差异一：RED 操作协调机制
+
+| 维度 | 本项目 | Gemini |
+|------|--------|--------|
+| 机制 | **中心化 Primary** | **Token-passing 环形（Ring-based token）** |
+| 全序保证 | Primary 的 `redMu` 作为全局序列化点 | 持有 token 的站点才能执行 RED，token 沿环顺序传递 |
+| 延迟特征 | 确定性（仅网络 RTT 决定），单峰分布 | 双峰分布：持有 token 时极快；等待 token 时可达数秒（绕环一圈） |
+| 瓶颈 | Primary 是单点瓶颈 | Token 环绕时间随站点数线性增长 |
+
+**影响**：Gemini 的 Figure 8d（RED 延迟 CDF）在 2~4-site 配置下呈现明显多峰分布，本项目无法复现，根本原因即此差异。
+
+### 差异二：复制传播架构
+
+| 维度 | 本项目 | Gemini |
+|------|--------|--------|
+| 机制 | **直连 TCP RPC（点对点）** | **基于 Causal Log 的 Gossip 广播** |
+| 传播方式 | 发起节点直接向每个 Peer 发送 RPC | 各站点维护有序因果日志，站点间互相拉取/推送日志片段 |
+| 带宽效率 | O(N) 个独立连接，每次广播 N-1 条消息 | Gossip 可合并批量传播，减少冗余 |
+| 因果序保证 | 向量时钟附于每条消息，接收端排队 | 日志本身有序，直接保证因果序 |
+
+### 差异三：会话一致性（Read-Your-Writes）
+
+| 维度 | 本项目 | Gemini |
+|------|--------|--------|
+| 支持 | **不支持** | **支持（Session Consistency）** |
+| 说明 | 操作直接作用于全局状态，无客户端会话概念 | 每个客户端维护会话向量时钟，确保"读己之写"（RYW）——客户端一定能观察到自己发起的所有操作 |
+
+### 差异四：Primary 容错
+
+| 维度 | 本项目 | Gemini |
+|------|--------|--------|
+| Primary 故障 | **单点故障，无自动恢复** | **通过 Paxos 进行 Primary 选举与故障切换** |
+| 影响 | Primary 宕机后 RED 操作全部阻塞 | Paxos 在多数派存活时自动切换新 Primary |
+
+### 差异五：多客户端并发
+
+| 维度 | 本项目 | Gemini |
+|------|--------|--------|
+| 并发客户端 | Benchmark 以"虚拟 worker"模拟，共享节点状态 | 支持真实多客户端并发，各客户端持有独立会话 VC |
+
+### 差异六：向量时钟结构
+
+论文 Section 6.1 将 Gemini 的因果时间戳定义为复合结构：
+
+```
+<<b0, b1, ..., b_{k-1}>, r>
+```
+
+- `bi`：站点 `i` 已执行的 shadow op 总数（per-site 计数）
+- `r`：全局 RED 操作总序号（由 token-passing 环统一维护）
+
+| 维度 | 本项目 | Gemini |
+|------|--------|--------|
+| 时间戳结构 | 扁平 `map[string]uint64`，每站点一个统一计数器，RED/BLUE 共用 | 复合结构 `<<b0,...,b_{k-1}>, r>`：per-site BLUE shadow 计数 + 独立全局 RED 计数器 |
+| RED 全序编码 | 不在时间戳中，由 Primary 的 `redMu` 在运行时保证，其他节点无法从时间戳读出 RED 序号 | `r` 字段直接记录全局 RED 序号，时间戳本身即可表达"已观察到多少次全局 RED" |
+| 操作粒度 | per-message（每条消息附带 VC 快照，接收端按消息粒度排队） | per-data-item（每个数据项维护独立时间戳，客户端可按数据项粒度判断新鲜度） |
+| 因果依赖检查 | 接收端统一 `canDeliver()` 比较 VC，等待所有前驱 | Causal Log 有序追加，日志本身保证因果序，无需额外等待队列 |
+| 客户端会话 VC | 无（无客户端会话概念，无 Read-Your-Writes） | 客户端 proxy 维护独立会话 VC，在切换副本时携带 VC 确保 RYW |
+| 并发控制（OCC） | 直接读写本地 `State`，无私有草稿 | 客户端在私有 scratchpad 上执行 generator，提交时由协调者验证不变量 |
+
+**关键影响**：Gemini 的复合时间戳使得"已应用 N 次全局 RED"这一信息可以直接从时间戳读取，便于跨副本比较；本项目的扁平 VC 只能表达因果前驱关系，RED 的全序是隐式的（由 Primary `redMu` 保证），不可从 VC 直接推断。
+
+### 差异七：outstanding 曲线点配置
+
+论文实验通过调节"每用户在途请求数（outstanding requests）"驱动不同负载等级。本项目当前配置（Web UI "严格模式"开关可切换）：
+
+| 模式 | Outstanding 值 |
+|------|----------------|
+| 快速模式（Quick） | 2, 4 |
+| 严格模式（Full） | 1, 2, 4, 8 |
+
+论文原文使用更多曲线点以使曲线更平滑，本项目为保证实验时间可控而裁剪。
+
+### 总结
+
+```
+已实现：
+  ✓ Generator-Shadow 模式（RED/BLUE 操作分类与复制）
+  ✓ 扁平向量时钟因果序交付（per-message VC + canDeliver + pending 缓冲）
+  ✓ Primary 基全局序列化（RED 全序，redMu + flush_barrier）
+  ✓ 异步 BLUE 广播（最终一致性）
+  ✓ 双连接池架构（消除同步/异步 RPC 死锁）
+  ✓ Bank / TPC-W 两个场景
+  ✓ 论文 Table 3 延迟模型复现（Figure 8a/8b/8c/8d、9、11、12）
+  ✓ Web UI：参数配置、随机种子控制、图表渲染（Chart.js）
+
+未实现（与 Gemini 原型的差距）：
+  ✗ 复合时间戳 <<per-site vector>, r>（RED 全序不编码在 VC 中）
+  ✗ Token-passing 环形 RED 协调（多峰延迟分布）
+  ✗ Log-based Gossip 复制架构（per-data-item 时间戳）
+  ✗ 会话一致性 / Read-Your-Writes（无客户端 proxy 会话 VC）
+  ✗ OCC 私有 scratchpad + 不变量验证
+  ✗ Paxos Primary 选举与故障切换
+```
 
 ---
 
