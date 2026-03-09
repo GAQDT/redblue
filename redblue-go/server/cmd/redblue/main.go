@@ -37,15 +37,32 @@ func makeCluster(n, basePort int) ([]*core.ReplicaNode, error) {
 			basePort+i,
 		)
 	}
+	// Collect all site IDs for vector clock initialization.
+	allIDs := make([]string, n)
+	for i, node := range nodes {
+		allIDs[i] = node.ID
+	}
 	// Wire peers: every node connects to every other node.
 	for i := 0; i < n; i++ {
 		peers := make([]core.PeerAddr, 0, n-1)
 		for j := 0; j < n; j++ {
 			if j != i {
-				peers = append(peers, core.PeerAddr{Host: "127.0.0.1", Port: basePort + j})
+				peers = append(peers, core.PeerAddr{
+					ID:   fmt.Sprintf("site-%d", j+1),
+					Host: "127.0.0.1",
+					Port: basePort + j,
+				})
 			}
 		}
 		nodes[i].Peers = peers
+		nodes[i].InitVC(allIDs)
+	}
+	// nodes[0] is the primary; all others route red ops through it.
+	if n > 1 {
+		primary := core.PeerAddr{ID: nodes[0].ID, Host: "127.0.0.1", Port: basePort}
+		for i := 1; i < n; i++ {
+			nodes[i].SetPrimary(primary)
+		}
 	}
 	// Start all nodes.
 	for i, node := range nodes {

@@ -231,17 +231,30 @@ func makeCluster(ports []int) ([]*core.ReplicaNode, error) {
 	for i := 0; i < n; i++ {
 		nodes[i] = core.NewReplicaNode(siteGeoNames[i], "127.0.0.1", ports[i])
 	}
+	allIDs := make([]string, n)
+	for i, node := range nodes {
+		allIDs[i] = node.ID
+	}
 	for i := 0; i < n; i++ {
 		peers := make([]core.PeerAddr, 0, n-1)
 		for j := 0; j < n; j++ {
 			if j != i {
 				peers = append(peers, core.PeerAddr{
+					ID:   siteGeoNames[j],
 					Host: "127.0.0.1",
 					Port: ports[j],
 				})
 			}
 		}
 		nodes[i].Peers = peers
+		nodes[i].InitVC(allIDs)
+	}
+	// nodes[0] (US-East) is the primary; all others route red ops through it.
+	if n > 1 {
+		primary := core.PeerAddr{ID: siteGeoNames[0], Host: "127.0.0.1", Port: ports[0]}
+		for i := 1; i < n; i++ {
+			nodes[i].SetPrimary(primary)
+		}
 	}
 	for i, node := range nodes {
 		if err := node.Start(); err != nil {
@@ -690,7 +703,7 @@ func buildPaperResult(req PaperRequest) PaperResult {
 			opsPerWorker = 16
 		}
 	}
-	outstandingLevels := []int{2, 4, 8, 12}
+	outstandingLevels := []int{1, 2, 4, 6, 8}
 	if req.Quick {
 		outstandingLevels = []int{2, 4}
 	}

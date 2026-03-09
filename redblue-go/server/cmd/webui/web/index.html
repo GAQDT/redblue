@@ -193,6 +193,14 @@
             </div>
         </div>
 
+        <div class="param-row" style="margin-bottom:10px;">
+            <div class="param-label">
+                <span>随机种子 (Seed)</span>
+                <span style="font-size:12px;color:#7f8c8d;">0 = 每次随机</span>
+            </div>
+            <input type="number" id="input-seed" value="0" min="0" step="1"
+                style="width:100%;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:14px;box-sizing:border-box;">
+        </div>
         <button class="btn-run" id="btn-run" onclick="runBenchmark()">
             运行论文图 8a / 8b（各地理站点延迟）
         </button>
@@ -345,6 +353,13 @@
     let fig8cChart = null;
     let fig8dChart = null;
 
+    // ── Seed helper ───────────────────────────────────────────────────────────
+    // Returns 0 (meaning "use random timestamp") when the input is invalid or 0.
+    function getSeed() {
+        const v = parseInt(document.getElementById('input-seed').value);
+        return (isNaN(v) || v < 0) ? 0 : v;
+    }
+
     // ── Slider helpers ────────────────────────────────────────────────────────
     function sync(id, val) {
         document.getElementById(id).textContent = val;
@@ -382,7 +397,7 @@
             scenario:      currentTab,
             sites:         parseInt(document.getElementById('sl-sites').value),
             ops:           parseInt(document.getElementById('sl-ops').value),
-            seed:          0,
+            seed:          getSeed(),
             withdraw_prob: parseInt(document.getElementById('sl-wp').value)   / 100,
             deposit_prob:  parseInt(document.getElementById('sl-dp').value)   / 100,
             rate:          parseInt(document.getElementById('sl-rate').value) / 100,
@@ -436,7 +451,7 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    seed: 0,
+                    seed: getSeed(),
                     quick: !fullMode,
                 }),
             });
@@ -470,18 +485,32 @@
         }
     }
 
+    // Assigns a color for a curve line.
+    // For Fig9 we use label semantics (Blue→blue, Red→red); for other figures fallback to palette.
+    const fig9ColorMap = {
+        '100Blue/0Red':  '#3498db',
+        '70Blue/30Red':  '#8e44ad',
+        '0Blue/100Red':  '#e74c3c',
+    };
+    const defaultPalette = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#8e44ad', '#16a085'];
+
     function renderFigureCurve(canvasId, fig, currentChart, setChart) {
-        const palette = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#8e44ad', '#16a085'];
-        const datasets = (fig.lines || []).map((line, idx) => ({
-            label: line.label,
-            showLine: true,
-            tension: 0.15,
-            borderWidth: 2,
-            pointRadius: 3,
-            borderColor: palette[idx % palette.length],
-            backgroundColor: palette[idx % palette.length],
-            data: (line.points || []).map(p => ({ x: p.throughput, y: p.latency_ms, k: p.outstanding })),
-        }));
+        const isFig9 = canvasId === 'paper-fig9';
+        const datasets = (fig.lines || []).map((line, idx) => {
+            const color = isFig9
+                ? (fig9ColorMap[line.label] || defaultPalette[idx % defaultPalette.length])
+                : defaultPalette[idx % defaultPalette.length];
+            return {
+                label: line.label,
+                showLine: true,
+                tension: 0.15,
+                borderWidth: 2,
+                pointRadius: 3,
+                borderColor: color,
+                backgroundColor: color,
+                data: (line.points || []).map(p => ({ x: p.throughput, y: p.latency_ms, k: p.outstanding })),
+            };
+        });
         if (currentChart) currentChart.destroy();
         const chart = new Chart(document.getElementById(canvasId).getContext('2d'), {
             type: 'scatter',
@@ -720,7 +749,7 @@
             const resp = await fetch('/api/paper8cd', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ seed: 0 }),
+                body: JSON.stringify({ seed: getSeed() }),
             });
             const d = await resp.json();
             if (d.error) {
