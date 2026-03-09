@@ -2,379 +2,886 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>RedBlue Consistency - Interactive Benchmark</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RedBlue Consistency — Interactive Benchmark</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
     <style>
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; display: flex; height: 100vh; overflow: hidden; }
+        :root {
+            --bg:            #030712;
+            --surface-0:     #0a1220;
+            --surface-1:     #111c30;
+            --surface-2:     #1a2a42;
+            --border:        rgba(148,163,184,0.08);
+            --border-mid:    rgba(148,163,184,0.15);
+            --border-hi:     rgba(148,163,184,0.25);
+            --red:           #f43f5e;
+            --red-soft:      rgba(244,63,94,0.12);
+            --red-glow:      0 0 22px rgba(244,63,94,0.28);
+            --blue:          #38bdf8;
+            --blue-soft:     rgba(56,189,248,0.12);
+            --blue-glow:     0 0 22px rgba(56,189,248,0.28);
+            --green:         #4ade80;
+            --green-soft:    rgba(74,222,128,0.12);
+            --amber:         #fbbf24;
+            --purple:        #a78bfa;
+            --text:          #e2e8f0;
+            --text-dim:      #94a3b8;
+            --text-muted:    #475569;
+            --radius:        6px;
+            --radius-lg:     10px;
+            --header-h:      58px;
+            --sidebar-w:     354px;
+            --mono:          'Fira Code', 'Consolas', monospace;
+            --sans:          'Fira Sans', system-ui, sans-serif;
+        }
 
-        /* ── Panels ── */
-        .left-panel  { flex: 4; padding: 20px 30px; background: #f4f7f6; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; min-width: 300px; }
-        .right-panel { flex: 6; background: #fff; padding: 20px 40px; overflow-y: auto; border-left: 2px solid #e0e0e0; box-shadow: -2px 0 5px rgba(0,0,0,0.05); }
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body { height: 100%; overflow: hidden; }
 
-        h1, h2 { color: #2c3e50; }
-        h1 { font-size: 1.5em; margin: 0 0 4px; padding-bottom: 10px; border-bottom: 1px solid #eee; }
-        h2 { font-size: 1.05em; margin: 0 0 14px; }
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: var(--sans);
+            font-size: 14px;
+            line-height: 1.6;
+        }
 
-        /* ── Tabs ── */
-        .tabs { display: flex; gap: 8px; }
-        .tab-btn { padding: 8px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: bold; transition: all 0.2s; }
-        .tab-btn.active { background-color: #2c3e50; color: #fff; }
-        .tab-btn:not(.active) { background-color: #e0e0e0; color: #555; }
-        .tab-btn:hover:not(.active) { background-color: #d0d0d0; }
+        /* Dot grid background */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background-image:
+                radial-gradient(circle at 15% 25%, rgba(244,63,94,0.05) 0%, transparent 45%),
+                radial-gradient(circle at 85% 75%, rgba(56,189,248,0.05) 0%, transparent 45%),
+                radial-gradient(circle, rgba(148,163,184,0.05) 1px, transparent 1px);
+            background-size: auto, auto, 26px 26px;
+            pointer-events: none;
+            z-index: 0;
+        }
 
-        /* ── Param card ── */
-        .param-card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+        /* ── Layout ──────────────────────────────────────────── */
+        .app { display: flex; flex-direction: column; height: 100vh; position: relative; z-index: 1; }
+
+        /* Header */
+        .header {
+            height: var(--header-h);
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            padding: 0 22px;
+            background: rgba(10,18,32,0.92);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--border);
+            position: relative;
+            gap: 20px;
+        }
+        .header::after {
+            content: '';
+            position: absolute;
+            bottom: -1px; left: 0; right: 0; height: 1px;
+            background: linear-gradient(90deg, var(--red) 0%, var(--purple) 50%, var(--blue) 100%);
+            opacity: 0.55;
+        }
+
+        .brand {
+            display: flex;
+            align-items: baseline;
+            font-family: var(--mono);
+            font-weight: 700;
+            font-size: 16px;
+            letter-spacing: -0.3px;
+            flex-shrink: 0;
+        }
+        .brand-red  { color: var(--red); }
+        .brand-sep  { color: var(--text-muted); margin: 0 1px; }
+        .brand-blue { color: var(--blue); }
+        .brand-div  { color: var(--text-muted); margin: 0 10px; font-weight: 300; }
+        .brand-sub  { font-family: var(--sans); font-weight: 400; font-size: 12px; color: var(--text-muted); letter-spacing: 0.3px; }
+
+        .header-tabs {
+            display: flex;
+            gap: 3px;
+            background: var(--surface-1);
+            padding: 3px;
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+        }
+        .tab-btn {
+            padding: 5px 16px;
+            border: none;
+            border-radius: calc(var(--radius) - 2px);
+            cursor: pointer;
+            font-family: var(--mono);
+            font-size: 12px;
+            font-weight: 500;
+            letter-spacing: 0.2px;
+            transition: all 0.18s ease;
+            background: transparent;
+            color: var(--text-muted);
+        }
+        .tab-btn.active { background: var(--surface-2); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,0.5); }
+        .tab-btn:hover:not(.active) { color: var(--text-dim); background: rgba(255,255,255,0.04); }
+
+        .header-spacer { flex: 1; }
+
+        .status-indicator {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            font-family: var(--mono);
+            font-size: 11px;
+            color: var(--text-muted);
+            letter-spacing: 0.5px;
+        }
+        .status-dot {
+            width: 6px; height: 6px;
+            border-radius: 50%;
+            background: var(--green);
+            box-shadow: 0 0 8px var(--green);
+            transition: all 0.3s;
+        }
+        .status-dot.running { background: var(--amber); box-shadow: 0 0 8px var(--amber); animation: blink 0.9s ease-in-out infinite; }
+        .status-dot.error   { background: var(--red);   box-shadow: 0 0 8px var(--red); }
+        @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+        /* Body */
+        .body { flex: 1; display: flex; overflow: hidden; }
+
+        /* Sidebar */
+        .sidebar {
+            width: var(--sidebar-w);
+            flex-shrink: 0;
+            background: var(--surface-0);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+        .sidebar::-webkit-scrollbar { width: 3px; }
+        .sidebar::-webkit-scrollbar-track { background: transparent; }
+        .sidebar::-webkit-scrollbar-thumb { background: var(--border-mid); border-radius: 2px; }
+
+        .sb-section {
+            padding: 18px 20px;
+            border-bottom: 1px solid var(--border);
+        }
+        .sb-section:last-child { border-bottom: none; }
+
+        .sb-label {
+            font-family: var(--mono);
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 1.2px;
+            text-transform: uppercase;
+            color: var(--text-dim);
+            margin-bottom: 14px;
+        }
+
+        /* Params */
         .param-row { margin-bottom: 14px; }
-        .param-label { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px; color: #555; }
-        .param-value { font-weight: bold; color: #2c3e50; }
-        input[type=range] { width: 100%; accent-color: #3498db; cursor: pointer; }
-        .interest-display { background: #f8f9fa; border-radius: 4px; padding: 9px 12px; margin-bottom: 14px; font-size: 13px; display: flex; justify-content: space-between; }
+        .param-row:last-of-type { margin-bottom: 0; }
 
-        /* ── Run button ── */
-        .btn-run { width: 100%; padding: 13px; background-color: #27ae60; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 15px; font-weight: bold; transition: opacity 0.2s; margin-top: 4px; }
-        .btn-run:hover:not(:disabled) { opacity: 0.85; }
-        .btn-run:disabled { background-color: #bdc3c7 !important; cursor: not-allowed; }
-        .btn-paper { width: 100%; padding: 11px; background-color: #2c3e50; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: bold; transition: opacity 0.2s; margin-top: 8px; }
-        .btn-paper:hover:not(:disabled) { opacity: 0.88; }
-        .btn-paper:disabled { background-color: #bdc3c7 !important; cursor: not-allowed; }
+        .param-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            margin-bottom: 7px;
+        }
+        .param-name { font-size: 12px; color: var(--text-dim); }
+        .param-tag {
+            font-size: 9px;
+            font-weight: 700;
+            font-family: var(--mono);
+            padding: 1px 5px;
+            border-radius: 3px;
+            margin-left: 5px;
+            letter-spacing: 0.3px;
+        }
+        .tag-red   { background: var(--red-soft);   color: var(--red); }
+        .tag-blue  { background: var(--blue-soft);  color: var(--blue); }
+        .tag-green { background: var(--green-soft); color: var(--green); }
 
-        /* ── Info box ── */
-        .info-box { background: #fff; padding: 14px 16px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.08); font-size: 13px; line-height: 1.6; color: #555; border-left: 4px solid #3498db; }
+        .param-val { font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--text); }
+        .param-val.red   { color: var(--red); }
+        .param-val.blue  { color: var(--blue); }
+        .param-val.green { color: var(--green); }
 
-        /* ── Right panel: stats ── */
-        .stats-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 20px; }
-        .stat-card { background: #fff; padding: 16px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); text-align: center; }
-        .stat-value { font-size: 1.8em; font-weight: bold; color: #2c3e50; }
-        .stat-label { font-size: 12px; color: #7f8c8d; margin-top: 4px; }
+        /* Sliders */
+        input[type=range] {
+            width: 100%; height: 3px;
+            -webkit-appearance: none; appearance: none;
+            background: var(--surface-2);
+            border-radius: 2px; outline: none; cursor: pointer;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 13px; height: 13px;
+            border-radius: 50%;
+            background: var(--text-dim);
+            border: 2px solid var(--surface-0);
+            cursor: pointer;
+            transition: transform 0.15s, box-shadow 0.15s;
+        }
+        input[type=range]:hover::-webkit-slider-thumb { transform: scale(1.25); }
+        input[type=range].red-sl::-webkit-slider-thumb  { background: var(--red);   box-shadow: var(--red-glow); }
+        input[type=range].blue-sl::-webkit-slider-thumb { background: var(--blue);  box-shadow: var(--blue-glow); }
+        input[type=range].grn-sl::-webkit-slider-thumb  { background: var(--green); }
 
-        /* ── RED/BLUE section ── */
-        .rb-section { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
-        .rb-row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 14px; }
-        .rb-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
-        .rb-label { color: #555; flex: 1; }
-        .rb-value { font-weight: bold; font-family: 'Consolas', monospace; }
-        .red-text  { color: #e74c3c; }
-        .blue-text { color: #3498db; }
-        .chart-wrap { width: 160px; height: 160px; flex-shrink: 0; }
+        /* Interest row */
+        .interest-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 7px 10px;
+            background: var(--surface-1);
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+            margin-bottom: 14px;
+            font-size: 12px;
+        }
+        .interest-lbl { color: var(--text-muted); }
+        .interest-val { font-family: var(--mono); font-weight: 600; color: var(--green); font-size: 13px; }
 
-        /* ── Badge ── */
-        .badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 4px; font-size: 13px; font-weight: bold; margin-top: 8px; }
-        .badge-ok  { background: #d5f5e3; color: #1e8449;  border: 1px solid #a9dfbf; }
-        .badge-err { background: #fadbd8; color: #922b21; border: 1px solid #f1948a; }
+        /* Seed input */
+        .seed-input {
+            width: 100%;
+            padding: 7px 11px;
+            background: var(--surface-1);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            color: var(--text);
+            font-family: var(--mono);
+            font-size: 13px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        .seed-input:focus { border-color: var(--border-hi); }
 
-        /* ── Site states ── */
-        .states-section { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
-        .state-row { display: flex; align-items: baseline; padding: 9px 0; border-bottom: 1px solid #f0f0f0; font-family: 'Consolas', monospace; font-size: 13px; }
-        .state-row:last-child { border-bottom: none; }
-        .state-site { color: #2c3e50; font-weight: bold; width: 80px; flex-shrink: 0; }
-        .state-val  { color: #333; }
+        /* Buttons */
+        .btn {
+            width: 100%;
+            padding: 10px 14px;
+            border: 1px solid;
+            border-radius: var(--radius);
+            cursor: pointer;
+            font-family: var(--mono);
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.3px;
+            transition: all 0.18s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            margin-bottom: 7px;
+        }
+        .btn:last-of-type { margin-bottom: 0; }
+        .btn:disabled { opacity: 0.35; cursor: not-allowed; pointer-events: none; }
 
-        /* ── Error box ── */
-        .err-box { background: #fadbd8; border-left: 4px solid #e74c3c; padding: 12px 16px; border-radius: 4px; margin-bottom: 16px; font-size: 14px; color: #922b21; }
+        .btn-red {
+            background: var(--red-soft);
+            border-color: rgba(244,63,94,0.35);
+            color: var(--red);
+        }
+        .btn-red:hover:not(:disabled) {
+            background: rgba(244,63,94,0.2);
+            border-color: var(--red);
+            box-shadow: var(--red-glow);
+        }
 
-        /* ── Placeholder ── */
-        .placeholder { text-align: center; padding: 80px 20px; color: #aaa; }
-        .placeholder .icon { font-size: 52px; margin-bottom: 12px; }
-        .placeholder p { font-size: 15px; margin: 0; }
+        .btn-blue {
+            background: var(--blue-soft);
+            border-color: rgba(56,189,248,0.35);
+            color: var(--blue);
+        }
+        .btn-blue:hover:not(:disabled) {
+            background: rgba(56,189,248,0.2);
+            border-color: var(--blue);
+            box-shadow: var(--blue-glow);
+        }
 
-        /* ── Spinner ── */
-        .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; vertical-align: middle; margin-right: 6px; }
+        .btn-purple {
+            background: rgba(167,139,250,0.1);
+            border-color: rgba(167,139,250,0.3);
+            color: var(--purple);
+        }
+        .btn-purple:hover:not(:disabled) {
+            background: rgba(167,139,250,0.2);
+            border-color: var(--purple);
+            box-shadow: 0 0 22px rgba(167,139,250,0.25);
+        }
+
+        .spinner {
+            width: 11px; height: 11px;
+            border: 2px solid currentColor;
+            border-top-color: transparent;
+            border-radius: 50%;
+            animation: spin 0.65s linear infinite;
+            flex-shrink: 0;
+        }
         @keyframes spin { to { transform: rotate(360deg); } }
 
-        /* ── Latency section ── */
-        .latency-section { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
-        .latency-chart-wrap { position: relative; height: 220px; }
-        .paper-chart-wrap { position: relative; height: 280px; }
-        .paper-note { font-size: 12px; color: #7f8c8d; margin: 4px 0; }
+        .status-note {
+            font-size: 11px;
+            color: var(--text-muted);
+            font-family: var(--mono);
+            min-height: 15px;
+            margin-top: 5px;
+        }
 
-        /* ── Log-style entry (reused from demo_1) ── */
-        .log-entry { margin-bottom: 10px; padding: 10px 12px; border-left: 4px solid #ddd; background: #fdfdfd; font-size: 13px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); animation: fadeIn 0.3s ease-in-out; border-radius: 0 4px 4px 0; }
-        @keyframes fadeIn { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: translateX(0); } }
+        .checkbox-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            color: var(--text-dim);
+            cursor: pointer;
+            margin-top: 8px;
+        }
+        .checkbox-row input[type=checkbox] { accent-color: var(--purple); width: 13px; height: 13px; cursor: pointer; }
+
+        /* Info callout */
+        .info-callout {
+            background: var(--surface-1);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 12px 14px;
+            font-size: 12px;
+            line-height: 1.75;
+            color: var(--text-dim);
+        }
+        .kw-red  { color: var(--red);  font-weight: 600; }
+        .kw-blue { color: var(--blue); font-weight: 600; }
+
+        /* ── Content area ────────────────────────────────────── */
+        .content {
+            flex: 1;
+            overflow-y: auto;
+            overflow-x: hidden;
+            padding: 22px 26px;
+        }
+        .content::-webkit-scrollbar { width: 5px; }
+        .content::-webkit-scrollbar-track { background: transparent; }
+        .content::-webkit-scrollbar-thumb { background: var(--border-mid); border-radius: 3px; }
+
+        /* Placeholder */
+        .placeholder {
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            color: var(--text-muted);
+            text-align: center;
+        }
+        .ph-icon {
+            width: 60px; height: 60px;
+            border: 1px solid var(--border-mid);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 4px;
+            opacity: 0.5;
+        }
+        .ph-title {
+            font-family: var(--mono);
+            font-size: 14px;
+            color: var(--text-dim);
+        }
+        .ph-sub { font-size: 12px; max-width: 300px; line-height: 1.7; }
+
+        /* Results */
+        .results-grid {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            animation: fadeUp 0.35s ease;
+        }
+        @keyframes fadeUp {
+            from { opacity: 0; transform: translateY(10px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Stat cards */
+        .stat-row {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+        }
+        .stat-card {
+            background: var(--surface-1);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 16px 18px;
+            transition: border-color 0.2s;
+        }
+        .stat-card:hover { border-color: var(--border-mid); }
+        .stat-lbl {
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            margin-bottom: 6px;
+        }
+        .stat-val {
+            font-family: var(--mono);
+            font-size: 24px;
+            font-weight: 700;
+            letter-spacing: -1px;
+            color: var(--text);
+        }
+        .stat-val.green { color: var(--green); }
+        .stat-val.amber { color: var(--amber); }
+
+        /* Card */
+        .card {
+            background: var(--surface-1);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 18px 20px;
+        }
+        .card-title {
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            margin-bottom: 14px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .card-title::before {
+            content: '';
+            display: block;
+            width: 3px; height: 11px;
+            border-radius: 2px;
+            background: var(--border-hi);
+        }
+
+        /* RED/BLUE distribution */
+        .rb-layout {
+            display: flex;
+            align-items: center;
+            gap: 24px;
+        }
+        .rb-donut { width: 130px; height: 130px; flex-shrink: 0; }
+        .rb-info  { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+        .rb-item  { display: flex; align-items: center; gap: 10px; }
+        .rb-dot {
+            width: 7px; height: 7px;
+            border-radius: 2px;
+            flex-shrink: 0;
+        }
+        .rb-dot.red  { background: var(--red);  box-shadow: 0 0 5px var(--red); }
+        .rb-dot.blue { background: var(--blue); box-shadow: 0 0 5px var(--blue); }
+        .rb-item-label { flex: 1; font-size: 12px; color: var(--text-dim); }
+        .rb-item-value { font-family: var(--mono); font-size: 12px; font-weight: 600; }
+        .rb-item-value.red  { color: var(--red); }
+        .rb-item-value.blue { color: var(--blue); }
+
+        /* Badge */
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 4px 10px;
+            border-radius: var(--radius);
+            font-size: 11px;
+            font-weight: 600;
+            font-family: var(--mono);
+            letter-spacing: 0.2px;
+        }
+        .badge-ok  { background: rgba(74,222,128,0.1); color: var(--green); border: 1px solid rgba(74,222,128,0.25); }
+        .badge-err { background: rgba(244,63,94,0.1);  color: var(--red);   border: 1px solid rgba(244,63,94,0.25); }
+
+        /* Charts */
+        .chart-wrap          { position: relative; }
+        .latency-chart-wrap  { height: 230px; }
+        .paper-chart-wrap    { height: 270px; }
+
+        /* Site states */
+        .state-list { display: flex; flex-direction: column; gap: 5px; }
+        .state-row {
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+            padding: 9px 12px;
+            background: var(--surface-0);
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+            font-family: var(--mono);
+            font-size: 11px;
+            animation: slideIn 0.25s ease both;
+        }
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateX(-6px); }
+            to   { opacity: 1; transform: translateX(0); }
+        }
+        .state-site { color: var(--text-dim); font-weight: 600; width: 88px; flex-shrink: 0; }
+        .state-val  { color: var(--text); }
+
+        /* Error box */
+        .err-box {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            background: rgba(244,63,94,0.08);
+            border: 1px solid rgba(244,63,94,0.3);
+            border-radius: var(--radius);
+            padding: 11px 14px;
+            font-size: 13px;
+            color: var(--red);
+        }
+
+        /* Paper note */
+        .paper-note {
+            font-size: 11px;
+            color: var(--text-muted);
+            margin-top: 8px;
+            font-family: var(--mono);
+            line-height: 1.6;
+        }
     </style>
 </head>
 <body>
+<div class="app">
 
-<!-- ══════════════════════════ LEFT: Parameters ══════════════════════════════ -->
-<div class="left-panel">
-
-    <div>
-        <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
-            <h1>RedBlue 一致性 Benchmark</h1>
-        </div>
-        <div class="tabs">
-            <button class="tab-btn active" id="tab-bank" onclick="switchTab('bank')">Bank 场景</button>
-            <button class="tab-btn"        id="tab-tpcw" onclick="switchTab('tpcw')">TPC-W 场景</button>
-        </div>
-    </div>
-
-    <!-- Parameter card -->
-    <div class="param-card">
-        <h2>参数配置</h2>
-
-        <!-- Common -->
-        <div class="param-row">
-            <div class="param-label">
-                <span>副本站点数 (Sites)</span>
-                <span class="param-value" id="val-sites">2</span>
-            </div>
-            <input type="range" id="sl-sites" min="2" max="5" value="2" step="1"
-                oninput="sync('val-sites', this.value)">
-        </div>
-        <div class="param-row">
-            <div class="param-label">
-                <span>操作数量 (Ops)</span>
-                <span class="param-value" id="val-ops">1,000</span>
-            </div>
-            <input type="range" id="sl-ops" min="100" max="20000" value="1000" step="100"
-                oninput="document.getElementById('val-ops').textContent = Number(this.value).toLocaleString()">
+    <!-- ═══════════ HEADER ═══════════ -->
+    <header class="header">
+        <div class="brand">
+            <span class="brand-red">RED</span><span class="brand-blue">BLUE</span>
+            <span class="brand-div"></span>
+            <span class="brand-sub">Consistency Benchmark</span>
         </div>
 
-        <!-- Bank params -->
-        <div id="params-bank">
-            <div class="param-row">
-                <div class="param-label">
-                    <span>取款概率 <span class="red-text">(Withdraw)</span></span>
-                    <span class="param-value red-text" id="val-wp">10%</span>
-                </div>
-                <input type="range" id="sl-wp" min="0" max="60" value="10" step="1"
-                    style="accent-color:#e74c3c"
-                    oninput="syncPct('val-wp', this.value)">
-            </div>
-            <div class="param-row">
-                <div class="param-label">
-                    <span>存款概率 <span class="blue-text">(Deposit)</span></span>
-                    <span class="param-value blue-text" id="val-dp">80%</span>
-                </div>
-                <input type="range" id="sl-dp" min="0" max="90" value="80" step="1"
-                    style="accent-color:#3498db"
-                    oninput="syncPct('val-dp', this.value)">
-            </div>
-            <div class="interest-display">
-                <span style="color:#7f8c8d;">计息概率 (Interest) = 余量</span>
-                <span id="val-interest" style="font-weight:bold;color:#27ae60;">10%</span>
-            </div>
-            <div class="param-row">
-                <div class="param-label">
-                    <span>利率 <span style="color:#27ae60;">(Rate)</span></span>
-                    <span class="param-value" style="color:#27ae60;" id="val-rate">5%</span>
-                </div>
-                <input type="range" id="sl-rate" min="1" max="20" value="5" step="1"
-                    style="accent-color:#27ae60"
-                    oninput="document.getElementById('val-rate').textContent = this.value + '%'">
-            </div>
+        <div class="header-tabs">
+            <button class="tab-btn active" id="tab-bank" onclick="switchTab('bank')">Bank</button>
+            <button class="tab-btn"        id="tab-tpcw" onclick="switchTab('tpcw')">TPC-W</button>
         </div>
 
-        <!-- TPC-W params -->
-        <div id="params-tpcw" style="display:none;">
-            <div class="param-row">
-                <div class="param-label">
-                    <span>购买概率 <span class="red-text">(Buy)</span></span>
-                    <span class="param-value red-text" id="val-bp">30%</span>
-                </div>
-                <input type="range" id="sl-bp" min="5" max="70" value="30" step="1"
-                    style="accent-color:#e74c3c"
-                    oninput="document.getElementById('val-bp').textContent = this.value + '%'">
-            </div>
-            <div class="param-row">
-                <div class="param-label">
-                    <span>库存阈值 (Threshold)</span>
-                    <span class="param-value" id="val-thr">10</span>
-                </div>
-                <input type="range" id="sl-thr" min="1" max="50" value="10" step="1"
-                    oninput="sync('val-thr', this.value)">
-            </div>
-            <div class="param-row">
-                <div class="param-label">
-                    <span>补货量 (Restock)</span>
-                    <span class="param-value" id="val-rs">21</span>
-                </div>
-                <input type="range" id="sl-rs" min="5" max="100" value="21" step="1"
-                    oninput="sync('val-rs', this.value)">
-            </div>
+        <div class="header-spacer"></div>
+
+        <div class="status-indicator">
+            <div class="status-dot" id="status-dot"></div>
+            <span id="status-label">IDLE</span>
         </div>
+    </header>
 
-        <div class="param-row" style="margin-bottom:10px;">
-            <div class="param-label">
-                <span>随机种子 (Seed)</span>
-                <span style="font-size:12px;color:#7f8c8d;">0 = 每次随机</span>
-            </div>
-            <input type="number" id="input-seed" value="0" min="0" step="1"
-                style="width:100%;padding:6px 8px;border:1px solid #ccc;border-radius:4px;font-size:14px;box-sizing:border-box;">
-        </div>
-        <button class="btn-run" id="btn-run" onclick="runBenchmark()">
-            运行论文图 8a / 8b（各地理站点延迟）
-        </button>
-        <button class="btn-paper" id="btn-paper8cd" onclick="runFigure8cd()" style="margin-top:8px;">
-            运行论文图 8c / 8d（Singapore 用户延迟 CDF）
-        </button>
-        <div id="fig8cd-status" class="paper-note" style="margin-top:4px;"></div>
-        <button class="btn-paper" id="btn-paper" onclick="runPaperFigures()" style="margin-top:8px;">
-            运行论文图 9 / 11 / 12 曲线
-        </button>
-        <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:#555;">
-            <input type="checkbox" id="paper-full">
-            严格模式（更慢，更多曲线点）
-        </label>
-        <div id="paper-status" class="paper-note" style="margin-top:6px;"></div>
-    </div>
+    <div class="body">
 
-    <!-- Info box -->
-    <div class="info-box">
-        <strong style="color:#2c3e50;">RED vs BLUE：</strong>
-        <span class="red-text">RED 操作</span>需全局序列化，等待所有副本确认才返回。
-        <span class="blue-text">BLUE 操作</span>本地立即执行，异步广播，最终收敛。
-    </div>
+        <!-- ═══════════ SIDEBAR ═══════════ -->
+        <aside class="sidebar">
 
-</div>
+            <!-- Common config -->
+            <div class="sb-section">
+                <div class="sb-label">配置 </div>
 
-<!-- ══════════════════════════ RIGHT: Results ════════════════════════════════ -->
-<div class="right-panel">
-    <h1>运行结果</h1>
-
-    <!-- Placeholder -->
-    <div id="placeholder" class="placeholder">
-        <p>配置参数后点击上方按钮运行实验</p>
-    </div>
-
-    <div id="results" style="display:none;">
-
-        <!-- Error -->
-        <div id="err-box" class="err-box" style="display:none;">
-            <strong>错误：</strong><span id="err-msg"></span>
-        </div>
-
-        <!-- Stat cards -->
-        <div class="stats-grid">
-            <div class="stat-card">
-                <div class="stat-value" id="c-total">—</div>
-                <div class="stat-label">总操作数</div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-value" id="c-tput">—</div>
-                <div class="stat-label">ops / sec</div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-value" id="c-ms">—</div>
-                <div class="stat-label">耗时</div>
-            </div>
-        </div>
-
-        <!-- RED / BLUE distribution -->
-        <div class="rb-section">
-            <h2>RED / BLUE 操作分布</h2>
-            <div style="display:flex;align-items:center;gap:24px;">
-                <div class="chart-wrap">
-                    <canvas id="donut"></canvas>
-                </div>
-                <div style="flex:1;">
-                    <div class="rb-row">
-                        <div class="rb-dot" style="background:#e74c3c;"></div>
-                        <span class="rb-label">RED（同步全局序列化）</span>
-                        <span id="lbl-red" class="rb-value red-text">—</span>
+                <div class="param-row">
+                    <div class="param-header">
+                        <span class="param-name">副本站点数 <code style="font-size:10px;color:var(--text-muted)">Sites</code></span>
+                        <span class="param-val" id="val-sites">2</span>
                     </div>
-                    <div class="rb-row" style="margin-bottom:14px;">
-                        <div class="rb-dot" style="background:#3498db;"></div>
-                        <span class="rb-label">BLUE（异步最终一致）</span>
-                        <span id="lbl-blue" class="rb-value blue-text">—</span>
+                    <input type="range" id="sl-sites" min="2" max="5" value="2" step="1"
+                        oninput="sync('val-sites', this.value)">
+                </div>
+
+                <div class="param-row">
+                    <div class="param-header">
+                        <span class="param-name">操作数量 <code style="font-size:10px;color:var(--text-muted)">Ops</code></span>
+                        <span class="param-val" id="val-ops">1,000</span>
                     </div>
-                    <div id="badge-ok"  class="badge badge-ok"  style="display:none;">所有副本状态一致</div>
-                    <div id="badge-div" class="badge badge-err" style="display:none;">副本状态不一致</div>
+                    <input type="range" id="sl-ops" min="100" max="20000" value="1000" step="100"
+                        oninput="document.getElementById('val-ops').textContent = Number(this.value).toLocaleString()">
                 </div>
             </div>
-        </div>
 
-        <!-- Per-site latency chart -->
-        <div class="latency-section">
-            <h2>各地理站点 RED / BLUE 平均延迟 (ms)</h2>
-            <div class="latency-chart-wrap">
-                <canvas id="lat-chart"></canvas>
-            </div>
-        </div>
+            <!-- Bank params -->
+            <div class="sb-section" id="params-bank">
+                <div class="sb-label">Bank</div>
 
-        <!-- Per-site final states -->
-        <div class="states-section">
-            <h2>各副本最终状态</h2>
-            <div id="states-body"></div>
-        </div>
+                <div class="param-row">
+                    <div class="param-header">
+                        <span class="param-name">取款 <span class="param-tag tag-red">RED</span></span>
+                        <span class="param-val red" id="val-wp">10%</span>
+                    </div>
+                    <input type="range" class="red-sl" id="sl-wp" min="0" max="60" value="10" step="1"
+                        oninput="syncPct('val-wp', this.value)">
+                </div>
 
-    </div>
+                <div class="param-row">
+                    <div class="param-header">
+                        <span class="param-name">存款 <span class="param-tag tag-blue">BLUE</span></span>
+                        <span class="param-val blue" id="val-dp">80%</span>
+                    </div>
+                    <input type="range" class="blue-sl" id="sl-dp" min="0" max="90" value="80" step="1"
+                        oninput="syncPct('val-dp', this.value)">
+                </div>
 
-    <!-- Figure 8c / 8d results -->
-    <div id="fig8cd-results" style="display:none;">
-        <div class="states-section">
-            <h2>论文图 8c（Singapore BLUE 延迟 CDF，副本数 2~5）</h2>
-            <div class="paper-chart-wrap">
-                <canvas id="fig8c-chart"></canvas>
-            </div>
-            <p class="paper-note">X 轴：延迟（ms，对数刻度）；Y 轴：累积概率。</p>
-        </div>
-        <div class="states-section">
-            <h2>论文图 8d（Singapore RED 延迟 CDF，副本数 2~5）</h2>
-            <div class="paper-chart-wrap">
-                <canvas id="fig8d-chart"></canvas>
-            </div>
-            <p class="paper-note">X 轴：延迟（ms，对数刻度）；Y 轴：累积概率。</p>
-        </div>
-    </div>
+                <div class="interest-row">
+                    <span class="interest-lbl">计息 </span>
+                    <span class="interest-val" id="val-interest">10%</span>
+                </div>
 
-    <div id="paper-results" style="display:none;">
-        <div class="states-section">
-            <h2>论文图 9（2-site，RED/BLUE mix）</h2>
-            <div class="paper-chart-wrap">
-                <canvas id="paper-fig9"></canvas>
+                <div class="param-row">
+                    <div class="param-header">
+                        <span class="param-name">利率 <span class="param-tag tag-green">Rate</span></span>
+                        <span class="param-val green" id="val-rate">5%</span>
+                    </div>
+                    <input type="range" class="grn-sl" id="sl-rate" min="1" max="20" value="5" step="1"
+                        oninput="document.getElementById('val-rate').textContent = this.value + '%'">
+                </div>
             </div>
-            <p id="paper-cap-9" class="paper-note"></p>
-        </div>
-        <div class="states-section">
-            <h2>论文图 11（TPC-W shopping mix，2~5-site）</h2>
-            <div class="paper-chart-wrap">
-                <canvas id="paper-fig11"></canvas>
+
+            <!-- TPC-W params -->
+            <div class="sb-section" id="params-tpcw" style="display:none;">
+                <div class="sb-label">TPC-W</div>
+
+                <div class="param-row">
+                    <div class="param-header">
+                        <span class="param-name">购买 <span class="param-tag tag-red">RED</span></span>
+                        <span class="param-val red" id="val-bp">30%</span>
+                    </div>
+                    <input type="range" class="red-sl" id="sl-bp" min="5" max="70" value="30" step="1"
+                        oninput="document.getElementById('val-bp').textContent = this.value + '%'">
+                </div>
+
+                <div class="param-row">
+                    <div class="param-header">
+                        <span class="param-name">库存阈值 <code style="font-size:10px;color:var(--text-muted)">Threshold</code></span>
+                        <span class="param-val" id="val-thr">10</span>
+                    </div>
+                    <input type="range" id="sl-thr" min="1" max="50" value="10" step="1"
+                        oninput="sync('val-thr', this.value)">
+                </div>
+
+                <div class="param-row">
+                    <div class="param-header">
+                        <span class="param-name">补货量 <code style="font-size:10px;color:var(--text-muted)">Restock</code></span>
+                        <span class="param-val" id="val-rs">21</span>
+                    </div>
+                    <input type="range" id="sl-rs" min="5" max="100" value="21" step="1"
+                        oninput="sync('val-rs', this.value)">
+                </div>
             </div>
-            <p id="paper-cap-11" class="paper-note"></p>
-        </div>
-        <div class="states-section">
-            <h2>论文图 12（TPC-W mixes，2-site）</h2>
-            <div class="paper-chart-wrap">
-                <canvas id="paper-fig12"></canvas>
+
+            <!-- Seed -->
+            <div class="sb-section">
+                <div class="sb-label">其他参数 </div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:7px;">
+                    <span class="param-name" style="font-size:12px;color:var(--text-dim);">随机种子</span>
+                    <span style="font-size:11px;color:var(--text-muted);font-family:var(--mono);">0表示每次随机</span>
+                </div>
+                <input type="number" class="seed-input" id="input-seed" value="0" min="0" step="1">
             </div>
-            <p id="paper-cap-12" class="paper-note"></p>
-            <div id="paper-notes" class="paper-note"></div>
-        </div>
+
+            <!-- Run buttons -->
+            <div class="sb-section">
+                <div class="sb-label">运行实验 </div>
+
+                <button class="btn btn-red" id="btn-run" onclick="runBenchmark()">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                    图 8a/8b
+                </button>
+
+                <button class="btn btn-blue" id="btn-paper8cd" onclick="runFigure8cd()">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                    图 8c/8d
+                </button>
+                <div class="status-note" id="fig8cd-status"></div>
+
+                <button class="btn btn-purple" id="btn-paper" onclick="runPaperFigures()">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                    图 9/11/12
+                </button>
+
+                <label class="checkbox-row">
+                    <input type="checkbox" id="paper-full"> 严格模式（更多曲线点）
+                </label>
+                <div class="status-note" id="paper-status"></div>
+            </div>
+
+            <!-- Info -->
+            <div class="sb-section">
+                <div class="info-callout">
+                    <span class="kw-red">RED操作：</span>需全局序列化，等待所有副本确认才返回。<br>
+                    <span class="kw-blue">BLUE操作：</span>本地立即执行，异步广播，最终收敛。
+                </div>
+            </div>
+
+        </aside>
+
+        <!-- ═══════════ CONTENT ═══════════ -->
+        <main class="content">
+
+            <!-- Placeholder -->
+            <div id="placeholder" class="placeholder">
+                <div class="ph-icon">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+                    </svg>
+                </div>
+                <div class="ph-title">等待实验运行</div>
+                <div class="ph-sub">在左侧配置参数，然后点击按钮开始实验</div>
+            </div>
+
+            <!-- Benchmark results -->
+            <div id="results" style="display:none;" class="results-grid">
+
+                <div id="err-box" class="err-box" style="display:none;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+                    <span><strong>错误：</strong><span id="err-msg"></span></span>
+                </div>
+
+                <!-- Stats -->
+                <div class="stat-row">
+                    <div class="stat-card">
+                        <div class="stat-lbl">Total Ops</div>
+                        <div class="stat-val" id="c-total">—</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-lbl">Throughput</div>
+                        <div class="stat-val green" id="c-tput">—</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-lbl">Elapsed</div>
+                        <div class="stat-val amber" id="c-ms">—</div>
+                    </div>
+                </div>
+
+                <!-- RED/BLUE distribution -->
+                <div class="card">
+                    <div class="card-title">RED / BLUE Distribution</div>
+                    <div class="rb-layout">
+                        <div class="rb-donut">
+                            <canvas id="donut"></canvas>
+                        </div>
+                        <div class="rb-info">
+                            <div class="rb-item">
+                                <div class="rb-dot red"></div>
+                                <span class="rb-item-label">RED — 全局序列化同步</span>
+                                <span class="rb-item-value red" id="lbl-red">—</span>
+                            </div>
+                            <div class="rb-item">
+                                <div class="rb-dot blue"></div>
+                                <span class="rb-item-label">BLUE — 异步最终一致</span>
+                                <span class="rb-item-value blue" id="lbl-blue">—</span>
+                            </div>
+                            <div style="margin-top:6px;">
+                                <div id="badge-ok"  class="badge badge-ok"  style="display:none;">
+                                    <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M5 13l4 4L19 7"/></svg>
+                                    所有副本状态一致
+                                </div>
+                                <div id="badge-div" class="badge badge-err" style="display:none;">
+                                    <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 9v2m0 4h.01"/></svg>
+                                    副本状态不一致
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Latency chart -->
+                <div class="card">
+                    <div class="card-title">Per-Site Average Latency (ms)</div>
+                    <div class="chart-wrap latency-chart-wrap">
+                        <canvas id="lat-chart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Per-site states -->
+                <div class="card">
+                    <div class="card-title">Replica Final States</div>
+                    <div class="state-list" id="states-body"></div>
+                </div>
+
+            </div>
+
+            <!-- Fig 8c/8d -->
+            <div id="fig8cd-results" style="display:none;" class="results-grid">
+                <div class="card">
+                    <div class="card-title">Fig 8c — Singapore BLUE Latency CDF (2~5 sites)</div>
+                    <div class="chart-wrap paper-chart-wrap"><canvas id="fig8c-chart"></canvas></div>
+                </div>
+                <div class="card">
+                    <div class="card-title">Fig 8d — Singapore RED Latency CDF (2~5 sites)</div>
+                    <div class="chart-wrap paper-chart-wrap"><canvas id="fig8d-chart"></canvas></div>
+                </div>
+            </div>
+
+            <!-- Paper figures -->
+            <div id="paper-results" style="display:none;" class="results-grid">
+                <div class="card">
+                    <div class="card-title">Fig 9 — 2-site · RED/BLUE Workload Mix</div>
+                    <div class="chart-wrap paper-chart-wrap"><canvas id="paper-fig9"></canvas></div>
+                    <p id="paper-cap-9" style="display:none;"></p>
+                </div>
+                <div class="card">
+                    <div class="card-title">Fig 11 — TPC-W Shopping Mix · 2~5 sites</div>
+                    <div class="chart-wrap paper-chart-wrap"><canvas id="paper-fig11"></canvas></div>
+                    <p id="paper-cap-11" style="display:none;"></p>
+                </div>
+                <div class="card">
+                    <div class="card-title">Fig 12 — TPC-W Workload Mixes · 2-site</div>
+                    <div class="chart-wrap paper-chart-wrap"><canvas id="paper-fig12"></canvas></div>
+                    <p id="paper-cap-12" style="display:none;"></p>
+                    <div id="paper-notes" style="display:none;"></div>
+                </div>
+            </div>
+
+        </main>
     </div>
 </div>
 
 <script>
-    let currentTab = 'bank';
-    let chart = null;
-    let latChart = null;
-    let fig9Chart = null;
-    let fig11Chart = null;
-    let fig12Chart = null;
-    let fig8cChart = null;
-    let fig8dChart = null;
+    // ── Chart.js dark-mode defaults ──────────────────────────────────────────
+    Chart.defaults.color = '#94a3b8';
+    Chart.defaults.borderColor = 'rgba(148,163,184,0.08)';
+    Chart.defaults.font = { family: "'Fira Code', 'Consolas', monospace", size: 11 };
+    Chart.defaults.plugins.tooltip.backgroundColor = '#1a2a42';
+    Chart.defaults.plugins.tooltip.titleColor = '#e2e8f0';
+    Chart.defaults.plugins.tooltip.bodyColor = '#94a3b8';
+    Chart.defaults.plugins.tooltip.borderColor = 'rgba(148,163,184,0.2)';
+    Chart.defaults.plugins.tooltip.borderWidth = 1;
+    Chart.defaults.plugins.legend.labels.color = '#94a3b8';
 
-    // ── Seed helper ───────────────────────────────────────────────────────────
-    // Returns 0 (meaning "use random timestamp") when the input is invalid or 0.
+    // ── State ────────────────────────────────────────────────────────────────
+    let currentTab = 'bank';
+    let chart = null, latChart = null;
+    let fig9Chart = null, fig11Chart = null, fig12Chart = null;
+    let fig8cChart = null, fig8dChart = null;
+
+    // ── Status indicator ─────────────────────────────────────────────────────
+    function setStatus(state) {
+        const dot   = document.getElementById('status-dot');
+        const label = document.getElementById('status-label');
+        dot.className = 'status-dot' + (state === 'running' ? ' running' : state === 'error' ? ' error' : '');
+        label.textContent = state.toUpperCase();
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
     function getSeed() {
         const v = parseInt(document.getElementById('input-seed').value);
         return (isNaN(v) || v < 0) ? 0 : v;
     }
-
-    // ── Slider helpers ────────────────────────────────────────────────────────
-    function sync(id, val) {
-        document.getElementById(id).textContent = val;
-    }
-    function syncPct(id, val) {
-        document.getElementById(id).textContent = val + '%';
-        updateInterest();
-    }
+    function sync(id, val) { document.getElementById(id).textContent = val; }
+    function syncPct(id, val) { document.getElementById(id).textContent = val + '%'; updateInterest(); }
     function updateInterest() {
         const w = parseInt(document.getElementById('sl-wp').value || 0);
         const d = parseInt(document.getElementById('sl-dp').value || 0);
         document.getElementById('val-interest').textContent = Math.max(0, 100 - w - d) + '%';
     }
 
-    // ── Tab switching ─────────────────────────────────────────────────────────
     function switchTab(tab) {
         currentTab = tab;
         document.getElementById('params-bank').style.display = tab === 'bank' ? '' : 'none';
@@ -383,14 +890,19 @@
         document.getElementById('tab-tpcw').className = 'tab-btn' + (tab === 'tpcw' ? ' active' : '');
     }
 
-    // ── Run ───────────────────────────────────────────────────────────────────
+    function pct(n, total) { return total > 0 ? (n / total * 100).toFixed(1) : '0.0'; }
+    function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+    // ── Run benchmark ────────────────────────────────────────────────────────
     async function runBenchmark() {
         const btn = document.getElementById('btn-run');
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner"></span> 运行中…';
+        setStatus('running');
         document.getElementById('placeholder').style.display = 'none';
         document.getElementById('results').style.display = 'none';
         document.getElementById('paper-results').style.display = 'none';
+        document.getElementById('fig8cd-results').style.display = 'none';
         document.getElementById('err-box').style.display = 'none';
 
         const req = {
@@ -416,44 +928,48 @@
             if (data.error) {
                 document.getElementById('err-msg').textContent = data.error;
                 document.getElementById('err-box').style.display = '';
+                setStatus('error');
             } else {
                 showResults(data);
+                setStatus('idle');
             }
             document.getElementById('results').style.display = '';
         } catch (e) {
             document.getElementById('err-msg').textContent = e.message;
             document.getElementById('err-box').style.display = '';
             document.getElementById('results').style.display = '';
+            setStatus('error');
         } finally {
             btn.disabled = false;
-            btn.innerHTML = '运行论文图 8a / 8b（各地理站点延迟）';
+            btn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg> 图 8a/8b — 各站点延迟';
         }
     }
 
+    // ── Run paper figures ────────────────────────────────────────────────────
     async function runPaperFigures() {
-        const btn = document.getElementById('btn-paper');
-        const status = document.getElementById('paper-status');
+        const btn      = document.getElementById('btn-paper');
+        const status   = document.getElementById('paper-status');
         const fullMode = document.getElementById('paper-full').checked;
         btn.disabled = true;
-        btn.innerHTML = '<span class="spinner"></span> 运行论文曲线…';
-        status.textContent = '后端计算中（阶段日志请看服务端终端输出）...';
+        btn.innerHTML = '<span class="spinner"></span> 计算中…';
+        status.textContent = '后端计算中（阶段日志见服务端终端）...';
+        setStatus('running');
         document.getElementById('placeholder').style.display = 'none';
         document.getElementById('results').style.display = 'none';
         document.getElementById('paper-results').style.display = 'none';
+        document.getElementById('fig8cd-results').style.display = 'none';
         document.getElementById('err-box').style.display = 'none';
-        const t0 = Date.now();
+
+        const t0   = Date.now();
         const tick = setInterval(() => {
-            status.textContent = `后端计算中（阶段日志请看服务端终端输出）... ${((Date.now() - t0) / 1000).toFixed(1)}s`;
+            status.textContent = `后端计算中… ${((Date.now() - t0) / 1000).toFixed(1)}s`;
         }, 300);
 
         try {
             const resp = await fetch('/api/paper', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    seed: getSeed(),
-                    quick: !fullMode,
-                }),
+                body: JSON.stringify({ seed: getSeed(), quick: !fullMode }),
             });
             const data = await resp.json();
             if (data.error) {
@@ -461,38 +977,40 @@
                 document.getElementById('err-box').style.display = '';
                 document.getElementById('results').style.display = '';
                 status.textContent = '论文曲线生成失败，请检查服务端日志。';
+                setStatus('error');
                 return;
             }
-            renderFigureCurve('paper-fig9', data.fig9, fig9Chart, c => fig9Chart = c);
+            renderFigureCurve('paper-fig9',  data.fig9,  fig9Chart,  c => fig9Chart  = c);
             renderFigureCurve('paper-fig11', data.fig11, fig11Chart, c => fig11Chart = c);
             renderFigureCurve('paper-fig12', data.fig12, fig12Chart, c => fig12Chart = c);
-            document.getElementById('paper-cap-9').textContent = data.fig9.caption || '';
+            document.getElementById('paper-cap-9').textContent  = data.fig9.caption  || '';
             document.getElementById('paper-cap-11').textContent = data.fig11.caption || '';
             document.getElementById('paper-cap-12').textContent = data.fig12.caption || '';
             document.getElementById('paper-notes').innerHTML =
-                (data.notes || []).map(esc).map(n => `• ${n}`).join('<br>');
+                (data.notes || []).map(esc).map(n => `· ${n}`).join('<br>');
             document.getElementById('paper-results').style.display = '';
-            status.textContent = `论文曲线生成完成，用时 ${((Date.now() - t0) / 1000).toFixed(1)}s`;
+            status.textContent = `完成，用时 ${((Date.now() - t0) / 1000).toFixed(1)}s`;
+            setStatus('idle');
         } catch (e) {
             document.getElementById('err-msg').textContent = e.message;
             document.getElementById('err-box').style.display = '';
             document.getElementById('results').style.display = '';
-            status.textContent = '请求失败，请检查后端接口是否已启动。';
+            status.textContent = '请求失败，请检查后端是否已启动。';
+            setStatus('error');
         } finally {
             clearInterval(tick);
             btn.disabled = false;
-            btn.innerHTML = '运行论文图 9 / 11 / 12 曲线';
+            btn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg> 图 9/11/12 — 论文曲线';
         }
     }
 
-    // Assigns a color for a curve line.
-    // For Fig9 we use label semantics (Blue→blue, Red→red); for other figures fallback to palette.
+    // ── Curve palette ────────────────────────────────────────────────────────
     const fig9ColorMap = {
-        '100Blue/0Red':  '#3498db',
-        '70Blue/30Red':  '#8e44ad',
-        '0Blue/100Red':  '#e74c3c',
+        '100Blue/0Red': '#38bdf8',
+        '70Blue/30Red': '#a78bfa',
+        '0Blue/100Red': '#f43f5e',
     };
-    const defaultPalette = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#8e44ad', '#16a085'];
+    const defaultPalette = ['#f43f5e', '#38bdf8', '#4ade80', '#fbbf24', '#a78bfa', '#fb923c'];
 
     function renderFigureCurve(canvasId, fig, currentChart, setChart) {
         const isFig9 = canvasId === 'paper-fig9';
@@ -512,7 +1030,7 @@
             };
         });
         if (currentChart) currentChart.destroy();
-        const chart = new Chart(document.getElementById(canvasId).getContext('2d'), {
+        const c = new Chart(document.getElementById(canvasId).getContext('2d'), {
             type: 'scatter',
             data: { datasets },
             options: {
@@ -525,23 +1043,29 @@
                             title: items => items[0]?.dataset?.label || '',
                             label: ctx => {
                                 const p = ctx.raw || {};
-                                return ` throughput=${Number(p.x || 0).toFixed(1)} req/s, latency=${Number(p.y || 0).toFixed(3)} ms, outstanding=${p.k}`;
+                                return ` tput=${Number(p.x||0).toFixed(1)} req/s  lat=${Number(p.y||0).toFixed(3)} ms  k=${p.k}`;
                             },
                         },
                     },
                 },
                 scales: {
-                    x: { title: { display: true, text: 'Throughput (request/s)' } },
-                    y: { title: { display: true, text: 'Latency (ms)' }, beginAtZero: true },
+                    x: {
+                        title: { display: true, text: 'Throughput (req/s)', color: '#475569' },
+                        grid: { color: 'rgba(148,163,184,0.07)' },
+                    },
+                    y: {
+                        title: { display: true, text: 'Latency (ms)', color: '#475569' },
+                        beginAtZero: true,
+                        grid: { color: 'rgba(148,163,184,0.07)' },
+                    },
                 },
             },
         });
-        setChart(chart);
+        setChart(c);
     }
 
-    // ── Display results ───────────────────────────────────────────────────────
+    // ── Show benchmark results ────────────────────────────────────────────────
     function showResults(d) {
-        // Stat cards
         document.getElementById('c-total').textContent = d.total.toLocaleString();
         document.getElementById('c-tput').textContent  =
             d.throughput >= 1000
@@ -552,11 +1076,10 @@
                 ? (d.elapsed_ms / 1000).toFixed(1) + 's'
                 : d.elapsed_ms + 'ms';
 
-        // RED / BLUE labels
         document.getElementById('lbl-red').textContent  = `${d.red.toLocaleString()}  (${pct(d.red, d.total)}%)`;
         document.getElementById('lbl-blue').textContent = `${d.blue.toLocaleString()}  (${pct(d.blue, d.total)}%)`;
 
-        // Donut chart
+        // Donut
         if (chart) chart.destroy();
         chart = new Chart(document.getElementById('donut').getContext('2d'), {
             type: 'doughnut',
@@ -564,13 +1087,13 @@
                 labels: ['RED', 'BLUE'],
                 datasets: [{
                     data: [d.red, d.blue],
-                    backgroundColor: ['#e74c3c', '#3498db'],
+                    backgroundColor: ['#f43f5e', '#38bdf8'],
                     borderWidth: 0,
                     hoverOffset: 4,
                 }],
             },
             options: {
-                cutout: '62%',
+                cutout: '64%',
                 plugins: {
                     legend: { display: false },
                     tooltip: {
@@ -582,15 +1105,13 @@
             },
         });
 
-        // Consistency badge
+        // Badges
         document.getElementById('badge-ok').style.display  = d.consistent ? '' : 'none';
         document.getElementById('badge-div').style.display = d.consistent ? 'none' : '';
 
-        // Latency bar chart (Figure 8 style)
+        // Latency bar chart
         if (d.latencies && Object.keys(d.latencies).length > 0) {
-            const sites = (d.site_order && d.site_order.length > 0)
-                ? d.site_order
-                : Object.keys(d.latencies).sort();
+            const sites    = (d.site_order && d.site_order.length > 0) ? d.site_order : Object.keys(d.latencies).sort();
             const redData  = sites.map(s => parseFloat(d.latencies[s].red_avg_ms.toFixed(3)));
             const blueData = sites.map(s => parseFloat(d.latencies[s].blue_avg_ms.toFixed(3)));
             if (latChart) latChart.destroy();
@@ -602,15 +1123,15 @@
                         {
                             label: 'RED avg latency (ms)',
                             data: redData,
-                            backgroundColor: 'rgba(231, 76, 60, 0.75)',
-                            borderColor: '#e74c3c',
+                            backgroundColor: 'rgba(244,63,94,0.7)',
+                            borderColor: '#f43f5e',
                             borderWidth: 1,
                         },
                         {
                             label: 'BLUE avg latency (ms)',
                             data: blueData,
-                            backgroundColor: 'rgba(52, 152, 219, 0.75)',
-                            borderColor: '#3498db',
+                            backgroundColor: 'rgba(56,189,248,0.7)',
+                            borderColor: '#38bdf8',
                             borderWidth: 1,
                         },
                     ],
@@ -618,15 +1139,9 @@
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    interaction: {
-                        mode: 'index',       // show all datasets at the same x index
-                        intersect: false,    // trigger even when not directly on the bar
-                    },
+                    interaction: { mode: 'index', intersect: false },
                     plugins: {
-                        legend: {
-                            position: 'top',
-                            labels: { color: '#2c3e50', font: { family: 'Segoe UI', size: 12 } },
-                        },
+                        legend: { position: 'top' },
                         tooltip: {
                             callbacks: {
                                 label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y.toFixed(3)} ms`,
@@ -634,19 +1149,12 @@
                         },
                     },
                     scales: {
-                        x: {
-                            ticks: { color: '#555', font: { family: 'Segoe UI' } },
-                            grid: { color: '#f0f0f0' },
-                        },
+                        x: { grid: { color: 'rgba(148,163,184,0.07)' } },
                         y: {
                             beginAtZero: true,
-                            ticks: {
-                                color: '#555',
-                                font: { family: 'Segoe UI' },
-                                callback: v => v.toFixed(3) + ' ms',
-                            },
-                            grid: { color: '#f0f0f0' },
-                            title: { display: true, text: '平均延迟 (ms)', color: '#7f8c8d', font: { size: 12 } },
+                            grid: { color: 'rgba(148,163,184,0.07)' },
+                            title: { display: true, text: 'Average latency (ms)', color: '#475569' },
+                            ticks: { callback: v => v.toFixed(3) + ' ms' },
                         },
                     },
                 },
@@ -654,14 +1162,15 @@
         }
 
         // Per-site states
-        const body = document.getElementById('states-body');
-        body.innerHTML = '';
+        const body       = document.getElementById('states-body');
+        body.innerHTML   = '';
         const stateOrder = (d.site_order && d.site_order.length > 0)
             ? d.site_order.filter(s => d.states[s] !== undefined)
             : Object.keys(d.states).sort();
-        stateOrder.forEach(site => {
+        stateOrder.forEach((site, i) => {
             const row = document.createElement('div');
-            row.className = 'state-row log-entry log-blue';
+            row.className = 'state-row';
+            row.style.animationDelay = (i * 50) + 'ms';
             row.innerHTML =
                 `<span class="state-site">${esc(site)}</span>` +
                 `<span class="state-val">${esc(d.states[site])}</span>`;
@@ -669,41 +1178,30 @@
         });
     }
 
-    function pct(n, total) {
-        return total > 0 ? (n / total * 100).toFixed(1) : '0.0';
-    }
-    function esc(s) {
-        return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    }
-
-    // ── Figure 8c / 8d ────────────────────────────────────────────────────────
-
+    // ── Figure 8c / 8d ───────────────────────────────────────────────────────
     function computeCDF(samples) {
         const sorted = [...samples].sort((a, b) => a - b);
         const n = sorted.length;
         return sorted.map((x, i) => ({ x, y: (i + 1) / n }));
     }
 
-    function renderCDFChart(canvasId, samplesMap, title, color8) {
-        const lineColors = ['#e74c3c', '#3498db', '#2ecc71', '#9b59b6'];
-        const labels = ['2-site', '3-site', '4-site', '5-site'];
-        const datasets = labels.map((label, i) => {
-            const pts = computeCDF(samplesMap[label] || []);
-            return {
-                label,
-                data: pts,
-                borderColor: lineColors[i],
-                backgroundColor: 'transparent',
-                pointRadius: 0,
-                borderWidth: 2,
-                tension: 0.1,
-            };
-        });
+    function renderCDFChart(canvasId, samplesMap) {
+        const lineColors = ['#f43f5e', '#38bdf8', '#4ade80', '#a78bfa'];
+        const labels     = ['2-site', '3-site', '4-site', '5-site'];
+        const datasets   = labels.map((label, i) => ({
+            label,
+            data: computeCDF(samplesMap[label] || []),
+            borderColor: lineColors[i],
+            backgroundColor: 'transparent',
+            pointRadius: 0,
+            borderWidth: 2,
+            tension: 0.1,
+        }));
 
-        const existingChart = canvasId === 'fig8c-chart' ? fig8cChart : fig8dChart;
-        if (existingChart) existingChart.destroy();
+        const existing = canvasId === 'fig8c-chart' ? fig8cChart : fig8dChart;
+        if (existing) existing.destroy();
 
-        const chart = new Chart(document.getElementById(canvasId).getContext('2d'), {
+        const c = new Chart(document.getElementById(canvasId).getContext('2d'), {
             type: 'line',
             data: { datasets },
             options: {
@@ -711,39 +1209,45 @@
                 maintainAspectRatio: false,
                 parsing: false,
                 plugins: {
-                    legend: { position: 'top', labels: { color: '#2c3e50', font: { family: 'Segoe UI', size: 12 } } },
+                    legend: { position: 'top' },
                     tooltip: {
                         callbacks: {
-                            label: ctx => ` ${ctx.dataset.label}: latency=${ctx.parsed.x.toFixed(1)}ms  P=${(ctx.parsed.y * 100).toFixed(1)}%`,
+                            label: ctx => ` ${ctx.dataset.label}: lat=${ctx.parsed.x.toFixed(1)}ms  P=${(ctx.parsed.y * 100).toFixed(1)}%`,
                         },
                     },
                 },
                 scales: {
                     x: {
                         type: 'logarithmic',
-                        title: { display: true, text: '延迟 (ms，对数刻度)', color: '#7f8c8d', font: { size: 12 } },
-                        ticks: { color: '#555', font: { family: 'Segoe UI' }, callback: v => v + 'ms' },
-                        grid: { color: '#f0f0f0' },
+                        title: { display: true, text: '延迟 (ms, log scale)', color: '#475569' },
+                        ticks: { callback: v => v + 'ms' },
+                        grid: { color: 'rgba(148,163,184,0.07)' },
                     },
                     y: {
                         min: 0, max: 1,
-                        title: { display: true, text: '累积概率', color: '#7f8c8d', font: { size: 12 } },
-                        ticks: { color: '#555', font: { family: 'Segoe UI' }, callback: v => (v * 100).toFixed(0) + '%' },
-                        grid: { color: '#f0f0f0' },
+                        title: { display: true, text: '累积概率', color: '#475569' },
+                        ticks: { callback: v => (v * 100).toFixed(0) + '%' },
+                        grid: { color: 'rgba(148,163,184,0.07)' },
                     },
                 },
             },
         });
 
-        if (canvasId === 'fig8c-chart') fig8cChart = chart;
-        else fig8dChart = chart;
+        if (canvasId === 'fig8c-chart') fig8cChart = c;
+        else                            fig8dChart = c;
     }
 
     async function runFigure8cd() {
-        const btn = document.getElementById('btn-paper8cd');
+        const btn    = document.getElementById('btn-paper8cd');
         const status = document.getElementById('fig8cd-status');
         btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> 运行中…';
         status.textContent = '正在运行（4 种副本配置，各 300 ops）…';
+        setStatus('running');
+        document.getElementById('placeholder').style.display = 'none';
+        document.getElementById('results').style.display = 'none';
+        document.getElementById('paper-results').style.display = 'none';
+        document.getElementById('fig8cd-results').style.display = 'none';
 
         try {
             const resp = await fetch('/api/paper8cd', {
@@ -752,19 +1256,18 @@
                 body: JSON.stringify({ seed: getSeed() }),
             });
             const d = await resp.json();
-            if (d.error) {
-                status.textContent = '错误：' + d.error;
-                return;
-            }
-
+            if (d.error) { status.textContent = '错误：' + d.error; setStatus('error'); return; }
             document.getElementById('fig8cd-results').style.display = '';
-            renderCDFChart('fig8c-chart', d.blue_samples, 'Figure 8c BLUE CDF');
-            renderCDFChart('fig8d-chart', d.red_samples,  'Figure 8d RED CDF');
+            renderCDFChart('fig8c-chart', d.blue_samples);
+            renderCDFChart('fig8d-chart', d.red_samples);
             status.textContent = '完成';
+            setStatus('idle');
         } catch (e) {
             status.textContent = '请求失败：' + e;
+            setStatus('error');
         } finally {
             btn.disabled = false;
+            btn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg> 图 8c/8d — Singapore CDF';
         }
     }
 </script>
