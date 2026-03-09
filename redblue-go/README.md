@@ -15,6 +15,84 @@ RedBlue 一致性将分布式操作分为两类：
 
 ---
 
+## 双分量时钟与交付规则
+
+本项目当前在 `server/internal/core` 中实现了 Gemini 风格的双分量逻辑时钟：
+
+- `RBClock = <Blue, Red>`
+- `Blue`：`map[siteID]uint64`，表示每个站点本地发起的 shadow 操作计数
+- `Red`：`uint64`，表示全局 red shadow 操作序号
+
+对应代码：
+
+- `RBClock` 定义与时钟操作：`server/internal/core/types.go`
+- 消息携带时钟与颜色：`server/internal/core/node.go` 的 `Message`
+- 本地时钟推进与远端交付：`ApplyBlue` / `runRedProtocol` / `canDeliver` / `tryApplyPending`
+
+### 1. 本地时间戳分配规则
+
+#### BLUE shadow 操作
+
+在 `ApplyBlue` 中：
+
+1. `Blue[self] += 1`
+2. `Red` 保持不变
+3. 将完整 `<Blue, Red>` 随 `apply_blue` 消息异步广播
+
+这与论文“blue 只推进蓝分量，不推进全局 red 序号”的核心语义一致。
+
+#### RED shadow 操作
+
+在 `runRedProtocol`（primary 串行）中：
+
+1. 先做 `flush_barrier`，等待当前轮前的蓝复制稳定
+2. `Blue[self] += 1`
+3. `Red += 1`
+4. 将完整 `<Blue, Red>` 随 `apply_red` 消息广播
+
+这对应论文中 red 操作进入全局序列时必须获得递增 red 序号的语义。
+
+### 2. 远端交付（delivery）规则
+
+远端收到 `apply_blue`/`apply_red` 后先进入 `pending` 缓冲，只有满足 `canDeliver` 才应用：
+
+#### BLUE 交付条件
+
+- `local.Red >= msg.Red`（不能跳过所依赖的 red 历史）
+- `local.Blue[sender] == msg.Blue[sender] - 1`（发送方按序）
+- 对所有 `z != sender`：`local.Blue[z] >= msg.Blue[z]`（其它因果依赖已满足）
+
+#### RED 交付条件
+
+- `local.Red + 1 == msg.Red`（red 必须按全局 red 序号逐个交付）
+- `local.Blue[sender] == msg.Blue[sender] - 1`
+- 对所有 `z != sender`：`local.Blue[z] >= msg.Blue[z]`
+
+一旦交付成功，`tryApplyPending` 使用 `MergeMax` 做 `localClock = max(localClock, msgClock)`。
+
+### 3. 与论文匹配程度（当前状态）
+
+下表给出当前实现与 OSDI'12 RedBlue/Gemini 描述的对应关系：
+
+| 能力 | 当前实现 | 匹配度 |
+|------|----------|--------|
+| 双分量时钟 `<b0..bk-1, r>` | 已实现 `RBClock{Blue, Red}` | 高 |
+| red 的全局递增序号语义 | 已实现（在 primary 上 `Red++`） | 中-高 |
+| red 交付全序（按 `r`） | 已实现（`local.Red+1==msg.Red`） | 高 |
+| blue 对 red 的依赖约束 | 已实现（`local.Red>=msg.Red`） | 高 |
+| 远端应用后的时钟 max 合并 | 已实现（`MergeMax`） | 中 |
+| 论文中的对象级时间戳重标记（entry-wise max with touched objects） | 未实现 | 低 |
+| OCC coherence/causality 检查（基于读写集） | 未实现 | 低 |
+| token-passing red epoch（多协调器轮转） | 未实现（采用固定 primary） | 中 |
+
+### 4. 结论
+
+当前版本已经从“单向量时钟因果广播”升级为“RedBlue 双分量时钟 + red 全序交付”，在核心时钟语义上明显更接近论文。
+
+但它仍是一个工程化简化版 Gemini：尚未引入对象级依赖捕获与 OCC 检查，因此“论文 6.1 节的完整 timestamping/coherence 机制”仍未完全对齐。
+
+---
+
 ## 项目结构
 
 ```
@@ -185,7 +263,7 @@ Web UI 提供图形化的参数配置与实时指标展示，无需手写命令�
 **启动：**
 ```bash
 make webui
-make webui ADDR=:9000
+make webui ADDR:=9000
 # 或等价地：
 cd server && go run ./cmd/webui
 cd server && go run ./cmd/webui --addr :9000

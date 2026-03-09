@@ -83,16 +83,18 @@ type Message struct {
 	Op      string                 `json:"op,omitempty"`
 	Payload map[string]interface{} `json:"payload,omitempty"`
 	SiteID  string                 `json:"site_id,omitempty"` // sender's site ID
-	VClock  VectorClock            `json:"vclock,omitempty"`  // sender's causal timestamp
+	Color   Color                  `json:"color,omitempty"`   // shadow op color
+	VClock  RBClock                `json:"vclock,omitempty"`  // sender's causal timestamp
 }
 
 // pendingBlue is a blue op that has been received but not yet applied
 // because its causal predecessors have not all arrived.
 type pendingBlue struct {
 	senderID string
+	color    Color
 	op       string
 	payload  map[string]interface{}
-	vc       VectorClock
+	vc       RBClock
 }
 
 // Response is one JSON reply in the protocol.
@@ -137,8 +139,8 @@ type ReplicaNode struct {
 	// nil means this node IS the primary.
 	primaryPeer *PeerAddr
 
-	// Vector-clock causal consistency fields.
-	vclock    VectorClock   // local causal timestamp
+	// RedBlue logical clock fields.
+	vclock    RBClock // local causal timestamp
 	vclockMu  sync.Mutex
 	pending   []pendingBlue // ops (blue or red) waiting for causal predecessors
 	pendingMu sync.Mutex
@@ -157,19 +159,18 @@ func NewReplicaNode(id, host string, port int) *ReplicaNode {
 		blueQueue: make(chan func(), 2048),
 		connPool:  make(map[string]*peerConn),
 		bluePool:  make(map[string]*peerConn),
-		vclock:    VectorClock{id: 0},
+		vclock: RBClock{
+			Blue: map[string]uint64{id: 0},
+			Red:  0,
+		},
 	}
 }
 
-// InitVC pre-populates the vector clock with an entry (value 0) for every
+// InitVC pre-populates the blue clock with an entry (value 0) for every
 // site in the cluster.  Must be called before Start().
 func (n *ReplicaNode) InitVC(allSiteIDs []string) {
 	n.vclockMu.Lock()
-	for _, id := range allSiteIDs {
-		if _, ok := n.vclock[id]; !ok {
-			n.vclock[id] = 0
-		}
-	}
+	n.vclock.EnsureSites(allSiteIDs)
 	n.vclockMu.Unlock()
 }
 
@@ -190,7 +191,7 @@ func (n *ReplicaNode) IsPrimary() bool {
 //
 //  1. Drain own outgoing blue queue.
 //  2. flush_barrier every peer (they drain too).
-//  3. Increment own VC, apply shadow locally.
+//  3. Increment own Blue + global Red, apply shadow locally.
 //  4. Send apply_red (with VC) to every peer via the causal-delivery buffer.
 func (n *ReplicaNode) runRedProtocol(shadow ShadowOp) {
 	n.redMu.Lock()
@@ -205,7 +206,8 @@ func (n *ReplicaNode) runRedProtocol(shadow ShadowOp) {
 	}
 
 	n.vclockMu.Lock()
-	n.vclock[n.ID]++
+	n.vclock.IncrementBlue(n.ID)
+	n.vclock.Red++
 	vc := n.vclock.Clone()
 	n.vclockMu.Unlock()
 
@@ -219,6 +221,7 @@ func (n *ReplicaNode) runRedProtocol(shadow ShadowOp) {
 			Op:      shadow.Name,
 			Payload: shadow.Payload,
 			SiteID:  n.ID,
+			Color:   Red,
 			VClock:  vc,
 		}); err != nil {
 			fmt.Printf("[WARN] %s: apply_red to %s:%d: %v\n", n.ID, peer.Host, peer.Port, err)
@@ -226,21 +229,37 @@ func (n *ReplicaNode) runRedProtocol(shadow ShadowOp) {
 	}
 }
 
-// canDeliver reports whether a blue op sent by senderID with causal timestamp
-// msgVC is ready to apply against the local vector clock localVC.
+// canDeliver reports whether an op sent by senderID with causal timestamp
+// msgVC is ready to apply against the local clock localVC.
 //
-// Delivery condition (standard causal delivery):
+// Delivery condition:
 //
-//	localVC[senderID] == msgVC[senderID] - 1        (next expected from sender)
-//	localVC[z]        >= msgVC[z]  for all z≠sender (all other deps satisfied)
-func canDeliver(localVC VectorClock, senderID string, msgVC VectorClock) bool {
-	for site, t := range msgVC {
+//	BLUE:
+//	  local.Red >= msg.Red                              (cannot skip red deps)
+//	  local.Blue[sender] == msg.Blue[sender] - 1        (next from sender)
+//	  local.Blue[z]      >= msg.Blue[z] for z!=sender   (other deps)
+//	RED:
+//	  local.Red + 1 == msg.Red                          (next global red)
+//	  local.Blue[sender] == msg.Blue[sender] - 1
+//	  local.Blue[z]      >= msg.Blue[z] for z!=sender
+func canDeliver(localVC RBClock, senderID string, color Color, msgVC RBClock) bool {
+	if color == Red {
+		if localVC.Red+1 != msgVC.Red {
+			return false
+		}
+	} else {
+		if localVC.Red < msgVC.Red {
+			return false
+		}
+	}
+
+	for site, t := range msgVC.Blue {
 		if site == senderID {
-			if localVC[site] != t-1 {
+			if localVC.BlueAt(site) != t-1 {
 				return false
 			}
 		} else {
-			if localVC[site] < t {
+			if localVC.BlueAt(site) < t {
 				return false
 			}
 		}
@@ -261,7 +280,7 @@ func (n *ReplicaNode) tryApplyPending() {
 		n.pendingMu.Lock()
 		applied := -1
 		for i, p := range n.pending {
-			if canDeliver(localVC, p.senderID, p.vc) {
+			if canDeliver(localVC, p.senderID, p.color, p.vc) {
 				applied = i
 				break
 			}
@@ -283,13 +302,9 @@ func (n *ReplicaNode) tryApplyPending() {
 		fn(n.State, p.payload)
 		n.StateMu.Unlock()
 
-		// Advance local VC to max(local, received).
+		// Advance local clock to max(local, received).
 		n.vclockMu.Lock()
-		for site, t := range p.vc {
-			if t > n.vclock[site] {
-				n.vclock[site] = t
-			}
-		}
+		n.vclock.MergeMax(p.vc)
 		n.vclockMu.Unlock()
 		// Loop: applying this op may have unblocked further pending ops.
 	}
@@ -372,6 +387,7 @@ func (n *ReplicaNode) dispatch(msg Message) Response {
 		n.pendingMu.Lock()
 		n.pending = append(n.pending, pendingBlue{
 			senderID: msg.SiteID,
+			color:    Blue,
 			op:       msg.Op,
 			payload:  msg.Payload,
 			vc:       msg.VClock,
@@ -409,6 +425,7 @@ func (n *ReplicaNode) dispatch(msg Message) Response {
 		n.pendingMu.Lock()
 		n.pending = append(n.pending, pendingBlue{
 			senderID: msg.SiteID,
+			color:    Red,
 			op:       msg.Op,
 			payload:  msg.Payload,
 			vc:       msg.VClock,
@@ -604,12 +621,12 @@ func (n *ReplicaNode) AddLog(site, originalOp, generatorMsg, shadowName string, 
 }
 
 // ApplyBlue applies locally (immediate) then async-replicates to each peer.
-// The local vector clock is incremented before sending so receivers can
+// The local blue clock is incremented before sending so receivers can
 // enforce causal delivery order.
 func (n *ReplicaNode) ApplyBlue(shadow ShadowOp) {
 	// Increment own VC entry and snapshot it for the outgoing messages.
 	n.vclockMu.Lock()
-	n.vclock[n.ID]++
+	n.vclock.IncrementBlue(n.ID)
 	vc := n.vclock.Clone()
 	n.vclockMu.Unlock()
 
@@ -624,6 +641,7 @@ func (n *ReplicaNode) ApplyBlue(shadow ShadowOp) {
 			Op:      shadow.Name,
 			Payload: shadow.Payload,
 			SiteID:  n.ID,
+			Color:   Blue,
 			VClock:  vc,
 		}
 		n.blueWg.Add(1)
