@@ -1,2 +1,0 @@
-# No third-party dependencies required for data generation.
-# Python 3.10+ standard library only.

@@ -1,8 +1,8 @@
 package core
 
-// RBClock is Gemini-style logical time:
-//   - Blue: per-site counters for shadow operations.
-//   - Red: global counter for red shadow operations.
+// RBClock is the logical clock for RedBlue consistency.
+// Blue tracks per-site shadow operation counts.
+// Red is the global counter for red shadow operations.
 type RBClock struct {
 	Blue map[string]uint64 `json:"blue,omitempty"`
 	Red  uint64            `json:"red,omitempty"`
