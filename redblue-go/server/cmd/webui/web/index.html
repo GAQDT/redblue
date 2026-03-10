@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RedBlue Consistency — Interactive Benchmark</title>
+    <title>RedBlue Consistency Benchmark</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -63,7 +63,7 @@
             z-index: 0;
         }
 
-        /* ── Layout ──────────────────────────────────────────── */
+        /* Layout */
         .app { display: flex; flex-direction: column; height: 100vh; position: relative; z-index: 1; }
 
         /* Header */
@@ -245,7 +245,7 @@
             font-size: 12px;
         }
         .interest-lbl { color: var(--text-muted); }
-        .interest-val { font-family: var(--mono); font-weight: 600; color: var(--green); font-size: 13px; }
+        .interest-val { font-family: var(--mono); font-weight: 600; color: var(--blue); font-size: 13px; }
 
         /* Seed input */
         .seed-input {
@@ -358,7 +358,7 @@
         .kw-red  { color: var(--red);  font-weight: 600; }
         .kw-blue { color: var(--blue); font-weight: 600; }
 
-        /* ── Content area ────────────────────────────────────── */
+        /* Content area */
         .content {
             flex: 1;
             overflow-y: auto;
@@ -469,7 +469,7 @@
             background: var(--border-hi);
         }
 
-        /* RED/BLUE distribution */
+        /* REDBLUE distribution */
         .rb-layout {
             display: flex;
             align-items: center;
@@ -557,7 +557,6 @@
 <body>
 <div class="app">
 
-    <!-- ═══════════ HEADER ═══════════ -->
     <header class="header">
         <div class="brand">
             <span class="brand-red">RED</span><span class="brand-blue">BLUE</span>
@@ -580,7 +579,6 @@
 
     <div class="body">
 
-        <!-- ═══════════ SIDEBAR ═══════════ -->
         <aside class="sidebar">
 
             <!-- Common config -->
@@ -589,7 +587,7 @@
 
                 <div class="param-row">
                     <div class="param-header">
-                        <span class="param-name">副本站点数 <code style="font-size:10px;color:var(--text-muted)">Sites</code></span>
+                        <span class="param-name">副本站点数 <code style="font-size:10px;color:var(--text-muted)"></code></span>
                         <span class="param-val" id="val-sites">2</span>
                     </div>
                     <input type="range" id="sl-sites" min="2" max="5" value="2" step="1"
@@ -598,7 +596,7 @@
 
                 <div class="param-row">
                     <div class="param-header">
-                        <span class="param-name">操作数量 <code style="font-size:10px;color:var(--text-muted)">Ops</code></span>
+                        <span class="param-name">操作数量 <code style="font-size:10px;color:var(--text-muted)"></code></span>
                         <span class="param-val" id="val-ops">1,000</span>
                     </div>
                     <input type="range" id="sl-ops" min="100" max="20000" value="1000" step="100"
@@ -635,10 +633,10 @@
 
                 <div class="param-row">
                     <div class="param-header">
-                        <span class="param-name">利率 <span class="param-tag tag-green">Rate</span></span>
-                        <span class="param-val green" id="val-rate">5%</span>
+                        <span class="param-name">利率 <span class="param-tag tag-blue">Rate</span></span>
+                        <span class="param-val blue" id="val-rate">5%</span>
                     </div>
-                    <input type="range" class="grn-sl" id="sl-rate" min="1" max="20" value="5" step="1"
+                    <input type="range" class="blue-sl" id="sl-rate" min="1" max="20" value="5" step="1"
                         oninput="document.getElementById('val-rate').textContent = this.value + '%'">
                 </div>
             </div>
@@ -649,16 +647,21 @@
 
                 <div class="param-row">
                     <div class="param-header">
-                        <span class="param-name">购买 <span class="param-tag tag-red">RED</span></span>
-                        <span class="param-val red" id="val-bp">30%</span>
+                        <span class="param-name">购买 <span style="font-size:11px;color:var(--text-muted);font-weight:400;">（每次随机购买 1–5 件）</span></span>
+                        <span class="param-val" id="val-bp">30%</span>
                     </div>
-                    <input type="range" class="red-sl" id="sl-bp" min="5" max="70" value="30" step="1"
-                        oninput="document.getElementById('val-bp').textContent = this.value + '%'">
+                    <input type="range" id="sl-bp" min="5" max="70" value="30" step="1"
+                        oninput="document.getElementById('val-bp').textContent = this.value + '%'; updateReadOnly()">
+                </div>
+
+                <div class="interest-row">
+                    <span class="interest-lbl">只读操作 <span class="param-tag tag-blue" style="margin-left:4px;">BLUE</span></span>
+                    <span class="interest-val" id="val-readonly">70%</span>
                 </div>
 
                 <div class="param-row">
                     <div class="param-header">
-                        <span class="param-name">库存阈值 <code style="font-size:10px;color:var(--text-muted)">Threshold</code></span>
+                        <span class="param-name">库存阈值 <code style="font-size:10px;color:var(--text-muted)"></code></span>
                         <span class="param-val" id="val-thr">10</span>
                     </div>
                     <input type="range" id="sl-thr" min="1" max="50" value="10" step="1"
@@ -667,7 +670,7 @@
 
                 <div class="param-row">
                     <div class="param-header">
-                        <span class="param-name">补货量 <code style="font-size:10px;color:var(--text-muted)">Restock</code></span>
+                        <span class="param-name">补货量 <code style="font-size:10px;color:var(--text-muted)"></code></span>
                         <span class="param-val" id="val-rs">21</span>
                     </div>
                     <input type="range" id="sl-rs" min="5" max="100" value="21" step="1"
@@ -721,7 +724,6 @@
 
         </aside>
 
-        <!-- ═══════════ CONTENT ═══════════ -->
         <main class="content">
 
             <!-- Placeholder -->
@@ -761,7 +763,7 @@
 
                 <!-- RED/BLUE distribution -->
                 <div class="card">
-                    <div class="card-title">RED / BLUE Distribution</div>
+                    <div class="card-title">RED BLUE Distribution</div>
                     <div class="rb-layout">
                         <div class="rb-donut">
                             <canvas id="donut"></canvas>
@@ -769,12 +771,12 @@
                         <div class="rb-info">
                             <div class="rb-item">
                                 <div class="rb-dot red"></div>
-                                <span class="rb-item-label">RED — 全局序列化同步</span>
+                                <span class="rb-item-label">RED</span>
                                 <span class="rb-item-value red" id="lbl-red">—</span>
                             </div>
                             <div class="rb-item">
                                 <div class="rb-dot blue"></div>
-                                <span class="rb-item-label">BLUE — 异步最终一致</span>
+                                <span class="rb-item-label">BLUE</span>
                                 <span class="rb-item-value blue" id="lbl-blue">—</span>
                             </div>
                             <div style="margin-top:6px;">
@@ -810,29 +812,29 @@
             <!-- Fig 8c/8d -->
             <div id="fig8cd-results" style="display:none;" class="results-grid">
                 <div class="card">
-                    <div class="card-title">Fig 8c — Singapore BLUE Latency CDF (2~5 sites)</div>
+                    <div class="card-title">Fig 8c — Blue latency CDF for Singapore users as number of sites increases</div>
                     <div class="chart-wrap paper-chart-wrap"><canvas id="fig8c-chart"></canvas></div>
                 </div>
                 <div class="card">
-                    <div class="card-title">Fig 8d — Singapore RED Latency CDF (2~5 sites)</div>
+                    <div class="card-title">Fig 8d — Red latency CDF for Singapore users as number of sites increases</div>
                     <div class="chart-wrap paper-chart-wrap"><canvas id="fig8d-chart"></canvas></div>
                 </div>
             </div>
 
-            <!-- Paper figures -->
+            <!-- Fig 9/11/12 -->
             <div id="paper-results" style="display:none;" class="results-grid">
                 <div class="card">
-                    <div class="card-title">Fig 9 — 2-site · RED/BLUE Workload Mix</div>
+                    <div class="card-title">Fig 9 — Throughput versus latency graph for a 2 site configuration with varying red-blue workload mixes</div>
                     <div class="chart-wrap paper-chart-wrap"><canvas id="paper-fig9"></canvas></div>
                     <p id="paper-cap-9" style="display:none;"></p>
                 </div>
                 <div class="card">
-                    <div class="card-title">Fig 11 — TPC-W Shopping Mix · 2~5 sites</div>
+                    <div class="card-title">Fig 11 — Throughput versus latency for the TPC-W shopping mix and RUBiS bidding mix</div>
                     <div class="chart-wrap paper-chart-wrap"><canvas id="paper-fig11"></canvas></div>
                     <p id="paper-cap-11" style="display:none;"></p>
                 </div>
                 <div class="card">
-                    <div class="card-title">Fig 12 — TPC-W Workload Mixes · 2-site</div>
+                    <div class="card-title">Fig 12 — Throughput vs. latency graph for TPC-W with Gemini spanning two sites when running the three workload mixes</div>
                     <div class="chart-wrap paper-chart-wrap"><canvas id="paper-fig12"></canvas></div>
                     <p id="paper-cap-12" style="display:none;"></p>
                     <div id="paper-notes" style="display:none;"></div>
@@ -844,7 +846,7 @@
 </div>
 
 <script>
-    // ── Chart.js dark-mode defaults ──────────────────────────────────────────
+    // Chart.js global style defaults
     Chart.defaults.color = '#94a3b8';
     Chart.defaults.borderColor = 'rgba(148,163,184,0.08)';
     Chart.defaults.font = { family: "'Fira Code', 'Consolas', monospace", size: 11 };
@@ -855,13 +857,13 @@
     Chart.defaults.plugins.tooltip.borderWidth = 1;
     Chart.defaults.plugins.legend.labels.color = '#94a3b8';
 
-    // ── State ────────────────────────────────────────────────────────────────
+    // state
     let currentTab = 'bank';
     let chart = null, latChart = null;
     let fig9Chart = null, fig11Chart = null, fig12Chart = null;
     let fig8cChart = null, fig8dChart = null;
 
-    // ── Status indicator ─────────────────────────────────────────────────────
+    // status dot
     function setStatus(state) {
         const dot   = document.getElementById('status-dot');
         const label = document.getElementById('status-label');
@@ -869,13 +871,17 @@
         label.textContent = state.toUpperCase();
     }
 
-    // ── Helpers ──────────────────────────────────────────────────────────────
+    // helpers
     function getSeed() {
         const v = parseInt(document.getElementById('input-seed').value);
         return (isNaN(v) || v < 0) ? 0 : v;
     }
     function sync(id, val) { document.getElementById(id).textContent = val; }
     function syncPct(id, val) { document.getElementById(id).textContent = val + '%'; updateInterest(); }
+    function updateReadOnly() {
+        const b = parseInt(document.getElementById('sl-bp').value || 0);
+        document.getElementById('val-readonly').textContent = Math.max(0, 100 - b) + '%';
+    }
     function updateInterest() {
         const w = parseInt(document.getElementById('sl-wp').value || 0);
         const d = parseInt(document.getElementById('sl-dp').value || 0);
@@ -893,7 +899,7 @@
     function pct(n, total) { return total > 0 ? (n / total * 100).toFixed(1) : '0.0'; }
     function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
-    // ── Run benchmark ────────────────────────────────────────────────────────
+    // run benchmark
     async function runBenchmark() {
         const btn = document.getElementById('btn-run');
         btn.disabled = true;
@@ -945,14 +951,14 @@
         }
     }
 
-    // ── Run paper figures ────────────────────────────────────────────────────
+    // run paper figures
     async function runPaperFigures() {
         const btn      = document.getElementById('btn-paper');
         const status   = document.getElementById('paper-status');
         const fullMode = document.getElementById('paper-full').checked;
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner"></span> 计算中…';
-        status.textContent = '后端计算中（阶段日志见服务端终端）...';
+        status.textContent = '后端计算中...';
         setStatus('running');
         document.getElementById('placeholder').style.display = 'none';
         document.getElementById('results').style.display = 'none';
@@ -1004,7 +1010,7 @@
         }
     }
 
-    // ── Curve palette ────────────────────────────────────────────────────────
+    // color palette for paper figures
     const fig9ColorMap = {
         '100Blue/0Red': '#38bdf8',
         '70Blue/30Red': '#a78bfa',
@@ -1064,7 +1070,7 @@
         setChart(c);
     }
 
-    // ── Show benchmark results ────────────────────────────────────────────────
+    // render benchmark results
     function showResults(d) {
         document.getElementById('c-total').textContent = d.total.toLocaleString();
         document.getElementById('c-tput').textContent  =
@@ -1178,7 +1184,7 @@
         });
     }
 
-    // ── Figure 8c / 8d ───────────────────────────────────────────────────────
+    // Figure 8c/8d
     function computeCDF(samples) {
         const sorted = [...samples].sort((a, b) => a - b);
         const n = sorted.length;
@@ -1219,13 +1225,13 @@
                 scales: {
                     x: {
                         type: 'logarithmic',
-                        title: { display: true, text: '延迟 (ms, log scale)', color: '#475569' },
+                        title: { display: true, text: 'Latency (ms)', color: '#475569' },
                         ticks: { callback: v => v + 'ms' },
                         grid: { color: 'rgba(148,163,184,0.07)' },
                     },
                     y: {
                         min: 0, max: 1,
-                        title: { display: true, text: '累积概率', color: '#475569' },
+                        title: { display: true, text: 'Probability', color: '#475569' },
                         ticks: { callback: v => (v * 100).toFixed(0) + '%' },
                         grid: { color: 'rgba(148,163,184,0.07)' },
                     },
@@ -1242,7 +1248,7 @@
         const status = document.getElementById('fig8cd-status');
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner"></span> 运行中…';
-        status.textContent = '正在运行（4 种副本配置，各 300 ops）…';
+        status.textContent = '正在运行4种副本配置，各300ops…';
         setStatus('running');
         document.getElementById('placeholder').style.display = 'none';
         document.getElementById('results').style.display = 'none';
