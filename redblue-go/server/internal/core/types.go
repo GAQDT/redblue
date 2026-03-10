@@ -1,14 +1,12 @@
 package core
 
-// RBClock is the logical clock for RedBlue consistency.
-// Blue tracks per-site shadow operation counts.
-// Red is the global counter for red shadow operations.
+// RBClock: <b1, b2,... bn, r>
 type RBClock struct {
 	Blue map[string]uint64 `json:"blue,omitempty"`
 	Red  uint64            `json:"red,omitempty"`
 }
 
-// Clone returns a deep copy of the clock.
+// deep clone of RBClock
 func (c RBClock) Clone() RBClock {
 	blue := make(map[string]uint64, len(c.Blue))
 	for k, v := range c.Blue {
@@ -20,7 +18,7 @@ func (c RBClock) Clone() RBClock {
 	}
 }
 
-// EnsureSites pre-populates Blue with 0-valued entries for each site.
+// insert 0-valued entries for each site, if not already present
 func (c *RBClock) EnsureSites(siteIDs []string) {
 	if c.Blue == nil {
 		c.Blue = make(map[string]uint64, len(siteIDs))
@@ -32,7 +30,7 @@ func (c *RBClock) EnsureSites(siteIDs []string) {
 	}
 }
 
-// BlueAt returns Blue[site], defaulting to 0 for missing entries.
+// get Blue[site] or 0 if absent
 func (c RBClock) BlueAt(site string) uint64 {
 	if c.Blue == nil {
 		return 0
@@ -40,7 +38,7 @@ func (c RBClock) BlueAt(site string) uint64 {
 	return c.Blue[site]
 }
 
-// SetBlue sets Blue[site] to ts.
+// set Blue[site] to ts
 func (c *RBClock) SetBlue(site string, ts uint64) {
 	if c.Blue == nil {
 		c.Blue = make(map[string]uint64)
@@ -48,7 +46,7 @@ func (c *RBClock) SetBlue(site string, ts uint64) {
 	c.Blue[site] = ts
 }
 
-// MergeMax sets c to entry-wise max(c, other).
+// merge for vector clocks
 func (c *RBClock) MergeMax(other RBClock) {
 	if c.Blue == nil {
 		c.Blue = make(map[string]uint64, len(other.Blue))
@@ -63,13 +61,10 @@ func (c *RBClock) MergeMax(other RBClock) {
 	}
 }
 
-// IncrementBlue increments Blue[site] by 1.
 func (c *RBClock) IncrementBlue(site string) {
 	c.SetBlue(site, c.BlueAt(site)+1)
 }
 
-// Color marks whether an operation is eventually-consistent (blue)
-// or must be globally serialized (red).
 type Color string
 
 const (
@@ -77,10 +72,10 @@ const (
 	Red  Color = "red"
 )
 
-// ApplyFn mutates a replica's state dict using a payload dict.
+// shadow op to the replica
 type ApplyFn func(state, payload map[string]interface{})
 
-// ShadowOp is the replicable unit: name + color + payload + how to apply it.
+// unit op for shadow
 type ShadowOp struct {
 	Name    string
 	Color   Color
@@ -92,7 +87,7 @@ func (s ShadowOp) Apply(state map[string]interface{}) {
 	s.Fn(state, s.Payload)
 }
 
-// LogEntry records one operation for display.
+// records operation for display
 type LogEntry struct {
 	Site         string
 	OriginalOp   string

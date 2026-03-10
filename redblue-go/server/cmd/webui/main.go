@@ -1,10 +1,3 @@
-// cmd/webui — RedBlue-Go interactive web UI.
-//
-// Usage:
-//
-//	go run ./cmd/webui [--addr :8080]
-//
-// Serves a single-page benchmark UI at GET / and runs benchmarks via POST /api/run.
 package main
 
 import (
@@ -32,13 +25,11 @@ import (
 //go:embed web
 var webFS embed.FS
 
-// ── Request / Response ────────────────────────────────────────────────────────
-
 type RunRequest struct {
-	Scenario     string  `json:"scenario"` // "bank" | "tpcw"
+	Scenario     string  `json:"scenario"` // "bank", "tpcw"
 	Sites        int     `json:"sites"`
 	Ops          int     `json:"ops"`
-	Seed         int64   `json:"seed"`          // 0 = random
+	Seed         int64   `json:"seed"`          // 0 is random
 	WithdrawProb float64 `json:"withdraw_prob"` // bank
 	DepositProb  float64 `json:"deposit_prob"`  // bank
 	Rate         float64 `json:"rate"`          // bank interest rate
@@ -47,7 +38,7 @@ type RunRequest struct {
 	Restock      float64 `json:"restock"`       // tpcw restock qty
 }
 
-// SiteLatency holds per-site average latency for RED and BLUE ops (milliseconds).
+// per-site average latency(ms)
 type SiteLatency struct {
 	RedAvgMs  float64 `json:"red_avg_ms"`
 	BlueAvgMs float64 `json:"blue_avg_ms"`
@@ -55,7 +46,7 @@ type SiteLatency struct {
 	BlueCount int     `json:"blue_count"`
 }
 
-// latAccum accumulates latency samples for one (site, color) bucket.
+// accumulate latency samples for one (site, color) bucket.
 type latAccum struct {
 	sum   float64
 	count int
@@ -126,19 +117,17 @@ type trialStat struct {
 	BlueRatio  float64
 }
 
-// Paper8cdResult holds per-site-count latency samples for Singapore users,
-// used to draw Figure 8c (BLUE CDF) and Figure 8d (RED CDF).
+// latency samples for Figure 8c/8d
 type Paper8cdResult struct {
-	BlueSamples map[string][]float64 `json:"blue_samples"` // "2-site" -> []float64
+	BlueSamples map[string][]float64 `json:"blue_samples"`
 	RedSamples  map[string][]float64 `json:"red_samples"`
 	Error       string               `json:"error,omitempty"`
 }
 
-// siteGeoNames maps site index (0-based) to geographic names per Table 3 ordering.
+// siteGeoNames of table 3
 var siteGeoNames = []string{"US-East", "US-West", "Ireland", "Brazil", "Singapore"}
 
-// benchSiteRTT is the round-trip time (ms) between each pair of sites,
-// taken directly from Table 3 of Li et al., OSDI'12.
+// RTT between each pair of sites
 var benchSiteRTT = [5][5]float64{
 	{0, 80, 87, 118, 253},
 	{80, 0, 149, 173, 168},
@@ -147,9 +136,7 @@ var benchSiteRTT = [5][5]float64{
 	{253, 168, 229, 352, 0},
 }
 
-// nearestReplicaFor returns the replica index and one-way RTT (ms) from a client
-// at clientLoc to its nearest replica in a cluster of numReplicas nodes.
-// If clientLoc < numReplicas the client is co-located with a replica (RTT = 0).
+// get the closest replica index and one-way RTT for a client
 func nearestReplicaFor(clientLoc, numReplicas int) (replicaIdx int, oneWayRTT float64) {
 	if clientLoc < numReplicas {
 		return clientLoc, 0
@@ -164,10 +151,7 @@ func nearestReplicaFor(clientLoc, numReplicas int) (replicaIdx int, oneWayRTT fl
 	return best, bestRTT
 }
 
-// replicaLatencyMs returns the replica-side latency (ms) for one operation
-// at replicaIdx in a cluster of numReplicas nodes (Table 3 RTTs).
-//   - BLUE: 5ms (local commit; async replication off the client critical path)
-//   - RED:  10ms processing + max RTT from this replica to any peer
+// get simulated op latency: BLUE=5ms, RED=10ms+maxPeerRTT.
 func replicaLatencyMs(replicaIdx, numReplicas int, isRed bool) float64 {
 	if !isRed {
 		return 5.0
@@ -197,12 +181,10 @@ const (
 	tpcwBuyMsgRedBytes   = 320.0
 )
 
-// runMu serialises benchmark runs so their node clusters don't conflict.
+// serialise benchmark runs so their node clusters don't conflict
 var runMu sync.Mutex
 
-// ── Port allocation ───────────────────────────────────────────────────────────
-
-// findFreePorts returns n distinct free loopback ports by binding to :0.
+// get n distinct free loopback ports by binding to :0
 func findFreePorts(n int) ([]int, error) {
 	listeners := make([]net.Listener, n)
 	ports := make([]int, n)
@@ -222,8 +204,6 @@ func findFreePorts(n int) ([]int, error) {
 	}
 	return ports, nil
 }
-
-// ── Cluster helpers ───────────────────────────────────────────────────────────
 
 func makeCluster(ports []int) ([]*core.ReplicaNode, error) {
 	n := len(ports)
@@ -249,7 +229,8 @@ func makeCluster(ports []int) ([]*core.ReplicaNode, error) {
 		nodes[i].Peers = peers
 		nodes[i].InitVC(allIDs)
 	}
-	// nodes[0] (US-East) is the primary; all others route red ops through it.
+	// nodes[0] is the primary
+	// all others route red ops through it
 	if n > 1 {
 		primary := core.PeerAddr{ID: siteGeoNames[0], Host: "127.0.0.1", Port: ports[0]}
 		for i := 1; i < n; i++ {
@@ -344,8 +325,6 @@ func collectStates(nodes []*core.ReplicaNode) map[string]string {
 	return m
 }
 
-// ── Bank runner ───────────────────────────────────────────────────────────────
-
 func runBank(req RunRequest) BenchResult {
 	ports, err := findFreePorts(req.Sites)
 	if err != nil {
@@ -435,8 +414,6 @@ func runBank(req RunRequest) BenchResult {
 	}
 }
 
-// ── TPC-W runner ──────────────────────────────────────────────────────────────
-
 func runTpcw(req RunRequest) BenchResult {
 	ports, err := findFreePorts(req.Sites)
 	if err != nil {
@@ -525,7 +502,7 @@ func runTpcw(req RunRequest) BenchResult {
 func runBankTrialFigure9(seed int64, outstanding int, blueProb float64, opsPerWorker int) (trialStat, error) {
 	const sites = 2
 
-	// Enable network simulation for paper benchmarks
+	// enable network simulation for paper benchmarks
 	prevEnabled := core.NetworkSimulationEnabled
 	core.SetNetworkSimulation(true)
 	defer core.SetNetworkSimulation(prevEnabled)
@@ -568,7 +545,7 @@ func runBankTrialFigure9(seed int64, outstanding int, blueProb float64, opsPerWo
 			rng := rand.New(rand.NewSource(seed + int64(workerID)*7919))
 			isBlueUser := workerID < blueWorkers
 			for i := 0; i < opsPerWorker; i++ {
-				// Simulate end-to-end operation latency
+				// simulate end-to-end operation latency
 				isRed := !isBlueUser
 				latencyMs := core.GetOperationLatencyMs(isRed, outstanding, sites)
 				if latencyMs > 0 {
@@ -580,7 +557,7 @@ func runBankTrialFigure9(seed int64, outstanding int, blueProb float64, opsPerWo
 					sc.Deposit(site, float64(rng.Intn(10)+1))
 					atomic.AddInt64(&blue, 1)
 				} else {
-					color := sc.Withdraw(site, 0) // qty=0 keeps this path always RED.
+					color := sc.Withdraw(site, 0) // qty=0 keeps this path always RED
 					if color == core.Red {
 						atomic.AddInt64(&red, 1)
 					} else {
@@ -610,7 +587,7 @@ func runBankTrialFigure9(seed int64, outstanding int, blueProb float64, opsPerWo
 }
 
 func runTpcwTrial(seed int64, sites, outstanding int, buyProb, threshold, restock float64, opsPerWorker int) (trialStat, error) {
-	// Enable network simulation for paper benchmarks
+	// enable network simulation for paper benchmarks
 	prevEnabled := core.NetworkSimulationEnabled
 	core.SetNetworkSimulation(true)
 	defer core.SetNetworkSimulation(prevEnabled)
@@ -645,14 +622,14 @@ func runTpcwTrial(seed int64, sites, outstanding int, buyProb, threshold, restoc
 			site := workerID % sites
 			rng := rand.New(rand.NewSource(seed + int64(workerID)*6151))
 			for i := 0; i < opsPerWorker; i++ {
-				// Determine if this will be a red operation first
+				// eetermine if this will be a red operation first
 				isBuy := rng.Float64() < buyProb
 				isRed := false
 				if isBuy {
 					isRed = true
 				}
 
-				// Simulate end-to-end operation latency
+				// simulate end-to-end operation latency
 				latencyMs := core.GetOperationLatencyMs(isRed, outstanding, sites)
 				if latencyMs > 0 {
 					time.Sleep(time.Duration(latencyMs * float64(time.Millisecond)))
@@ -762,7 +739,7 @@ func buildPaperResult(req PaperRequest) PaperResult {
 		res.Fig9.Lines = append(res.Fig9.Lines, line)
 	}
 
-	// Figure 11 (TPC-W shopping mix, sites 2..5)
+	// Figure 11
 	for sites := 2; sites <= 5; sites++ {
 		log.Printf("[paper] figure11 line=%d-site start", sites)
 		line := CurveLine{Label: fmt.Sprintf("%d-site", sites), Sites: sites}
@@ -783,7 +760,7 @@ func buildPaperResult(req PaperRequest) PaperResult {
 		res.Fig11.Lines = append(res.Fig11.Lines, line)
 	}
 
-	// Figure 12 (TPC-W mixes, fixed 2-site)
+	// Figure 12
 	fig12Mixes := []struct {
 		label   string
 		buyProb float64
@@ -815,8 +792,6 @@ func buildPaperResult(req PaperRequest) PaperResult {
 	log.Printf("[paper] done seed=%d", seed)
 	return res
 }
-
-// ── HTTP handler ──────────────────────────────────────────────────────────────
 
 func handleRun(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -909,11 +884,7 @@ func handlePaper(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(result)
 }
 
-// ── Figure 8c / 8d ────────────────────────────────────────────────────────────
-
-// buildFigure8cd collects BLUE and RED latency samples for a Singapore-located
-// client across 2/3/4/5-site configurations, using actual cluster operations
-// plus simulated client-to-replica RTT (Table 3) and ±15% Gaussian jitter.
+// collects latency samples for a Singapore client
 func buildFigure8cd(seed int64) Paper8cdResult {
 	const singaporeLoc = 4
 	const opsPerConfig = 300
@@ -1011,14 +982,11 @@ func handlePaper8cd(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(result)
 }
 
-// ── Main ──────────────────────────────────────────────────────────────────────
-
 func normalizeListenAddr(raw string) (string, error) {
 	addr := strings.TrimSpace(raw)
 	if addr == "" {
 		return "", fmt.Errorf("--addr cannot be empty")
 	}
-	// Accept common shorthand: `--addr 9000`.
 	if _, err := strconv.Atoi(addr); err == nil {
 		addr = ":" + addr
 	}
