@@ -264,22 +264,25 @@
             updateWithdrawButtons();
             const otherSite = site === 'eu' ? 'us' : 'eu';
 
-            // Step 1: consistency barrier — flush pending blue ops
-            flushPendingBlueSyncs();
-
             const original = `withdraw(${amount})`;
 
+            // Generator: 立即基于本地状态做决策，不等待蓝操作同步
+            // 等待蓝操作是在影子操作（红操作）阶段进行的
             if (state[site] >= amount) {
                 // ── Success path: generate withdrawAck' (RED shadow) ───────────
                 redSequence++;
                 const r      = redSequence;
                 const shadow = `withdrawAck'(${amount}) [r=${r}]`;
 
+                // Generator: 立即基于本地状态决策，生成影子操作
                 addLog(site, original,
-                    `持有令牌。Generator 在全局一致状态下运行（屏障已刷新）：` +
+                    `持有令牌。Generator 基于本地状态立即决策：` +
                     `balance=${state[site].toFixed(2)} ≥ ${amount}，分配全局红色序号 r=${r}，` +
-                    `生成红色影子操作。影子操作将作为消息广播至所有站点。`,
+                    `生成红色影子操作。影子操作将在执行前等待蓝操作同步完成。`,
                     shadow, 'red');
+
+                // 红操作影子操作：先刷新蓝操作（一致性屏障），然后执行
+                flushPendingBlueSyncs();
 
                 // Apply locally first (token holder is the primary site)
                 state[site] -= amount;
@@ -318,8 +321,9 @@
             } else {
                 // ── Fail path: generate withdrawFail'() (BLUE, no-op) ──────────
                 const shadow = `withdrawFail'()`;
+                // Generator: 立即基于本地状态决策（余额不足）
                 addLog(site, original,
-                    `持有令牌。Generator 在全局一致状态下运行：balance=${state[site].toFixed(2)} < ${amount}，` +
+                    `持有令牌。Generator 基于本地状态立即决策：balance=${state[site].toFixed(2)} < ${amount}，` +
                     `余额不足，交易拒绝。withdrawFail'() 为蓝色 no-op 影子操作（不影响状态，无需广播）。`,
                     shadow, 'blue');
                 setStatus(site, '❌ 余额不足，交易拒绝', '#e74c3c');

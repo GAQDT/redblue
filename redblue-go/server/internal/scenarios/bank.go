@@ -69,6 +69,8 @@ func (b *BankScenario) Withdraw(idx int, amount float64) core.Color {
 	n := b.Nodes[idx]
 	bal := n.GetState()["balance"].(float64)
 
+	// Generator: 立即基于本地状态做决策，不等待蓝操作同步
+	// 红操作（如果需要）会在 shadow operation 阶段等待蓝操作完成
 	if bal >= amount {
 		shadow := core.ShadowOp{
 			Name:    "withdrawAck'",

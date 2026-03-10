@@ -232,11 +232,9 @@
             const siteLabel = site === 'eu' ? 'EU 节点' : 'US 节点';
             const otherSite = site === 'eu' ? 'us' : 'eu';
             const original = `doBuyConfirm(qty=${qty})`;
-            
-            // 先合并在途蓝操作，尽量让 Generator 在一致快照上做路径判定
-            flushPendingBlueSyncs();
 
-            // Generator Phase: 在本地 Scratchpad 预计算未来库存状态
+            // Generator Phase: 立即基于本地状态做决策，不等待蓝操作同步
+            // 等待蓝操作是在影子操作（红操作）阶段进行的
             const projectedStock = state[site].stock - qty;
 
             if (projectedStock >= THRESHOLD) {
@@ -244,9 +242,12 @@
                 // 按照论文：Red 操作在全局序列化后必然提交，不做中途 abort
                 const shadow = `doBuyConfirmDecre'(qty=${qty})`;
 
-                setGlobalLock(true);
+                // Generator: 立即基于本地状态决策，生成影子操作
+                addLog(siteLabel, original, `预计库存 ${projectedStock} >= ${THRESHOLD}，未触发补货。纯扣减有可能导致库存并发跌破 0，判定生成强一致性红操作。`, shadow, 'red');
 
-                addLog(siteLabel, original, `预计库存 ${projectedStock} >= ${THRESHOLD}，未触发补货。纯扣减有可能导致库存并发跌破 0，判定生成强一致性红操作。Red operation will be globally serialized and committed.`, shadow, 'red');
+                // 红操作影子操作：先等待蓝操作同步（一致性屏障），然后执行
+                setGlobalLock(true);
+                flushPendingBlueSyncs();
 
                 setTimeout(() => {
                     ['eu', 'us'].forEach(s => { state[s].stock -= qty; });

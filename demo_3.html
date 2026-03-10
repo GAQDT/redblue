@@ -307,10 +307,12 @@
 
     // ── RED op helper ──────────────────────────────────────────────────────────
     function executeRed(site, originalOp, generatorMsg, shadowOp, applyFn) {
-        flushPendingBlueSyncs();
+        // Generator: 立即基于本地状态决策已在外部完成
+        // 红操作影子操作：先记录日志，然后刷新蓝操作（一致性屏障），最后执行
         addLog(site === 'eu' ? '🇪🇺 EU 节点' : '🇺🇸 US 节点',
                originalOp, generatorMsg, shadowOp, 'red');
         setGlobalLock(true);
+        flushPendingBlueSyncs();
         setTimeout(() => {
             applyFn();
             updateUI();
@@ -329,9 +331,7 @@
 
         const original = `registerUser(nickname="${nick}")`;
 
-        // Generator: flush blues first so we read the globally consistent user list
-        flushPendingBlueSyncs();
-
+        // Generator: 立即基于本地状态做决策，不等待蓝操作同步
         if (globalUsers.includes(nick)) {
             // Nickname already taken — generate BLUE no-op
             addLog(siteLabel, original,
@@ -392,9 +392,7 @@
 
         const original = `storeBuyNow(itemId="manuscript", qty=${qty})`;
 
-        // Generator: flush blues to get consistent global stock view
-        flushPendingBlueSyncs();
-
+        // Generator: 立即基于本地状态做决策，不等待蓝操作同步
         if (state[site].stock >= qty) {
             // Stock is sufficient — but concurrent BuyNow at both sites might
             // both pass this check and together drive stock below 0.
