@@ -180,8 +180,8 @@ func (n *ReplicaNode) runRedProtocol(shadow ShadowOp) {
 }
 
 // checks if an incoming op's causal dependencies are satisfied
-// BLUE: only requires local.Red >= msg.Red.
-// RED: additionally enforces vector clock ordering
+// BLUE: enforces vector clock ordering for causal consistency
+// RED: additionally enforces strict global serial ordering
 func canDeliver(localVC RBClock, senderID string, color Color, msgVC RBClock) bool {
 	if color == Red {
 		if localVC.Red+1 != msgVC.Red {
@@ -199,8 +199,22 @@ func canDeliver(localVC RBClock, senderID string, color Color, msgVC RBClock) bo
 			}
 		}
 	} else {
+		// BLUE 操作检查：
+		// 1. 不能跳过 RED 依赖
 		if localVC.Red < msgVC.Red {
 			return false
+		}
+		// 2. 同一站点的因果关系：不能跳过发送方的操作序列
+		//    确保本地看到的 sender 进度最多比消息落后 1（否则说明有遗漏的操作）
+		if localVC.BlueAt(senderID) < msgVC.BlueAt(senderID)-1 {
+			return false
+		}
+		// 3. 其他站点的依赖：本地时钟不能落后于消息中记录的任何站点
+		//    这保证了向量时钟的"支配"关系，确保因果依赖已满足
+		for site, t := range msgVC.Blue {
+			if site != senderID && localVC.BlueAt(site) < t {
+				return false
+			}
 		}
 	}
 	return true
