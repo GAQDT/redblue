@@ -100,8 +100,6 @@ type RBClock struct {
 | 特性 | 本项目 | 论文 Gemini |
 |------|--------|-------------|
 | RED 协调 | 中心化 Primary | Token-passing 环形 |
-| 传播架构 | 点对点 TCP RPC | Causal Log Gossip |
-| 会话一致性 | 无 | 支持 Read-Your-Writes |
 | Primary 容错 | 无 | Paxos 选举 |
 | 时间戳结构 | 扁平 `map[string]uint64` | 复合 `<<b0..bk-1>, r>` |
 
