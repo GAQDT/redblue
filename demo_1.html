@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>RedBlue Consistency - Demo 3 (完整协议)</title>
+    <title>RedBlue Consistency - bank</title>
     <style>
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; display: flex; height: 100vh; overflow: hidden; }
         .left-panel { flex: 6; background: #fff; padding: 20px 40px; overflow-y: auto; border-right: 2px solid #e0e0e0; box-shadow: 2px 0 5px rgba(0,0,0,0.05); }
@@ -69,7 +69,7 @@
 </head>
 <body>
     <div class="left-panel">
-        <h1>RedBlue 一致性流转日志 (完整协议)</h1>
+        <h1>RedBlue 一致性流转日志</h1>
         <div class="description">
             <p><strong>场景：</strong>Alice (EU) 与 Bob (US) 共享初始余额 $100 的异地多活银行账户。</p>
             <ul>
@@ -77,9 +77,6 @@
                 <li><span class="red-text"><b>红操作</b></span>：withdrawAck' —— 不可交换，可能破坏"余额≥0"不变量。需持有<b>全局红色令牌</b>才能执行。执行前先刷新在途蓝操作（一致性屏障），生成器在全局一致状态下运行，影子操作分配全局唯一红色序号 r 后广播。</li>
                 <li><span class="token-text"><b>令牌传递</b></span>：令牌在站点间传递（延迟 800ms）。每次红色操作完成后令牌转让给对方；若对方有排队的取款请求则立即执行。无令牌的站点点击取款后进入等待队列，令牌到达时自动执行。</li>
             </ul>
-            <p style="margin:0;color:#888;font-size:0.9em;">
-                与 Demo 1 的关键区别：① 无全局锁，蓝色操作始终可用；② 令牌机制保证红操作全局有序；③ withdrawAck' 作为消息经网络广播，而非瞬间同步。
-            </p>
         </div>
         <div id="logArea"></div>
     </div>
